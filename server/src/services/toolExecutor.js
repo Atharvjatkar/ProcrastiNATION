@@ -172,6 +172,43 @@ export async function executeSingleTool({
         userId
       );
 
+      // Replanning / Deadline Rescue: preserve completed (is_done = 1) subtasks and replace only incomplete ones
+      if (Array.isArray(params.mvp_subtasks)) {
+        db.prepare(
+          'DELETE FROM subtasks WHERE task_id = ? AND user_id = ? AND is_done = 0'
+        ).run(task.id, userId);
+
+        const doneMaxRow = db
+          .prepare(
+            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM subtasks WHERE task_id = ? AND is_done = 1'
+          )
+          .get(task.id);
+        const startOrder = (doneMaxRow?.max_order ?? -1) + 1;
+        const insertSub = db.prepare(
+          `INSERT INTO subtasks (id, task_id, user_id, title, is_done, sort_order, estimated_minutes, created_at)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+        );
+        params.mvp_subtasks.forEach((s, idx) => {
+          const subTitle = cleanString(typeof s === 'string' ? s : s?.title, 200);
+          if (!subTitle) return;
+          const subMin = validatePositiveInt(
+            typeof s === 'object' ? s?.estimated_minutes : 15,
+            15,
+            3,
+            240
+          );
+          insertSub.run(
+            crypto.randomUUID(),
+            task.id,
+            userId,
+            subTitle,
+            startOrder + idx,
+            subMin,
+            now
+          );
+        });
+      }
+
       logActivity(db, {
         userId,
         actionType: 'TOOL_UPDATE_TASK',
@@ -521,19 +558,23 @@ export async function executeSingleTool({
 
       const topic = cleanString(params.topic || params.task_title || action.description, 200);
       if (!topic) return { tool, ok: false, error: 'Draft topic is required' };
-      const markdown = await generateContentWithSarvam(
-        sarvamClient,
-        userId,
-        'Create a sharp, immediately usable starter draft (opening paragraph, structure skeleton, and key points) so the user does not stare at a blank page.',
-        `Create a starter draft for: ${topic}. Context: ${cleanString(params.context || '', 500)}`
-      );
+      const preGeneratedMarkdown = cleanString(params.pre_generated_markdown || '', 8000);
+      const markdown =
+        preGeneratedMarkdown ||
+        (await generateContentWithSarvam(
+          sarvamClient,
+          userId,
+          'Create a sharp, immediately usable starter draft (opening paragraph, structure skeleton, and key points) so the user does not stare at a blank page.',
+          `Create a starter draft for: ${topic}. Context: ${cleanString(params.context || '', 500)}`
+        ));
       if (!markdown) return { tool, ok: false, error: 'Sarvam returned empty draft' };
       const linkedTask = findUserTask(db, userId, {
         task_id: params.task_id,
         task_title: params.task_title || topic
       });
       const artifactId = crypto.randomUUID();
-      const title = `Starter Draft: ${topic}`;
+      const title =
+        cleanString(params.title || '', 200) || `Starter Draft: ${topic}`;
       db.prepare(
         `INSERT INTO artifacts (id, user_id, task_id, type, title, content_json, content_markdown, status, created_at, updated_at)
          VALUES (?, ?, ?, 'study_notes', ?, ?, ?, 'approved', ?, ?)`

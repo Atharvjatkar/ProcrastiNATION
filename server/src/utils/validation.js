@@ -113,7 +113,37 @@ export function validateStructuredTask(rawTask, index = 0) {
     due_at: dueAt,
     estimated_minutes: estimatedMinutes,
     scheduled_slot: cleanString(rawTask.scheduled_slot || '', 100) || null,
-    subtasks
+    subtasks,
+    ...(rawTask.deadline !== undefined
+      ? { deadline: cleanString(String(rawTask.deadline), 100) || 'not found' }
+      : {}),
+    ...(rawTask.deadline_raw !== undefined
+      ? { deadline_raw: cleanString(String(rawTask.deadline_raw), 140) || 'not found' }
+      : {}),
+    ...(rawTask.deadline_weekday !== undefined
+      ? { deadline_weekday: rawTask.deadline_weekday }
+      : {}),
+    ...(rawTask.deadline_display !== undefined
+      ? { deadline_display: cleanString(String(rawTask.deadline_display), 160) }
+      : {}),
+    ...(rawTask.deadline_type !== undefined
+      ? { deadline_type: rawTask.deadline_type }
+      : {}),
+    ...(rawTask.deadline_needs_review !== undefined
+      ? { deadline_needs_review: Boolean(rawTask.deadline_needs_review) }
+      : {}),
+    ...(rawTask.deadline_ambiguous !== undefined
+      ? { deadline_ambiguous: Boolean(rawTask.deadline_ambiguous) }
+      : {}),
+    ...(rawTask.reference_source !== undefined
+      ? { reference_source: rawTask.reference_source }
+      : {}),
+    ...(rawTask.source_text !== undefined
+      ? { source_text: cleanString(String(rawTask.source_text), 400) }
+      : {}),
+    ...(rawTask.source_verified !== undefined
+      ? { source_verified: Boolean(rawTask.source_verified) }
+      : {})
   };
 }
 
@@ -159,7 +189,17 @@ export function validateStructuredPlanPayload(rawObj, fallbackSummary = 'Action 
             due_at: params.due_at,
             estimated_minutes: params.estimated_minutes,
             scheduled_slot: params.scheduled_slot,
-            subtasks: params.subtasks
+            subtasks: params.subtasks,
+            deadline: params.deadline,
+            deadline_raw: params.deadline_raw,
+            deadline_weekday: params.deadline_weekday,
+            deadline_display: params.deadline_display,
+            deadline_type: params.deadline_type,
+            deadline_needs_review: params.deadline_needs_review,
+            deadline_ambiguous: params.deadline_ambiguous,
+            reference_source: params.reference_source,
+            source_text: params.source_text,
+            source_verified: params.source_verified
           },
           0
         );

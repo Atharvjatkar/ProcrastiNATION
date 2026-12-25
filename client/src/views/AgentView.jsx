@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  FileUp,
   Languages,
   Mail,
   Mic,
@@ -13,6 +14,7 @@ import {
   Presentation,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -26,6 +28,7 @@ export function AgentView({
   activePlan = null,
   artifacts = [],
   isPlanning = false,
+  isUploadingPdf = false,
   isExecuting = false,
   isRecording = false,
   isTranscribing = false,
@@ -43,6 +46,7 @@ export function AgentView({
   availableSpeakers = [],
   sarvamConfigured = false,
   onSendPrompt,
+  onUploadPdf,
   onApprovePlan,
   onRejectPlan,
   onStartRecording,
@@ -431,6 +435,53 @@ export function AgentView({
                                   ~{action.params.estimated_minutes}m
                                 </span>
                               )}
+                              {!isEditingPlan && action.params?.deadline !== undefined && (
+                                <span
+                                  className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                                    action.params.deadline === 'not found'
+                                      ? 'bg-white/5 text-slate-400 border-white/15'
+                                      : action.params.deadline_needs_review
+                                      ? 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
+                                      : 'bg-blue-cyber/10 text-blue-cyber border-blue-cyber/30'
+                                  }`}
+                                >
+                                  {action.params.deadline === 'not found'
+                                    ? 'Deadline: Not Found'
+                                    : action.params.deadline_raw &&
+                                      action.params.deadline_type === 'relative'
+                                    ? `${
+                                        action.params.deadline_ambiguous
+                                          ? 'Ambiguous Phrase'
+                                          : 'Relative Phrase'
+                                      } "${action.params.deadline_raw}" → ${
+                                        action.params.deadline_display ||
+                                        `${action.params.deadline_weekday || ''} ${new Date(
+                                          action.params.due_at
+                                        ).toLocaleString()}`
+                                      }`
+                                    : `Due: ${
+                                        action.params.deadline_display ||
+                                        new Date(
+                                          action.params.due_at || action.params.deadline
+                                        ).toLocaleString()
+                                      }`}
+                                </span>
+                              )}
+                              {!isEditingPlan && action.params?.source_text && (
+                                <span
+                                  title="Checks only whether the quoted text appears in the extracted PDF text — always verify dates and priorities."
+                                  className={`inline-flex items-center gap-1 font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                                    action.params.source_verified
+                                      ? 'bg-lime-neon/10 text-lime-neon border-lime-neon/35'
+                                      : 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
+                                  }`}
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {action.params.source_verified
+                                    ? 'Quote in PDF'
+                                    : 'Quote Not Matched'}
+                                </span>
+                              )}
                             </div>
 
                             {isEditingPlan ? (
@@ -562,6 +613,11 @@ export function AgentView({
                                 <p className="text-xs font-semibold text-white">
                                   {action.description || action.params?.title || action.tool}
                                 </p>
+                                {action.params?.source_text && (
+                                  <p className="text-[11px] italic text-slate-400 border-l-2 border-purple-electric/40 pl-2">
+                                    &ldquo;{action.params.source_text}&rdquo;
+                                  </p>
+                                )}
                                 {subs.length > 0 && (
                                   <p className="text-[11px] text-slate-400">
                                     Subtasks:{' '}
@@ -622,13 +678,44 @@ export function AgentView({
                 Sarvam 105B is breaking down your tasks and drafting a plan...
               </div>
             )}
+
+            {isUploadingPdf && (
+              <div className="flex items-center gap-2.5 text-xs text-lime-neon font-mono px-2">
+                <span className="h-2 w-2 rounded-full bg-lime-neon animate-ping" />
+                Sarvam Vision is parsing your PDF and extracting verifiable tasks...
+              </div>
+            )}
           </div>
 
-          {/* Bottom Composer + Voice Controls */}
+          {/* Bottom Composer + Voice + PDF Upload Controls */}
           <form
             onSubmit={handleSubmit}
             className="border-t border-white/10 p-3.5 bg-panel/60 flex items-center gap-2.5"
           >
+            {onUploadPdf && (
+              <label
+                title="Upload Assignment / Syllabus / Timetable PDF"
+                className={`shrink-0 h-11 px-3 rounded-xl flex items-center justify-center gap-1.5 border cursor-pointer transition ${
+                  isUploadingPdf
+                    ? 'bg-purple-electric/30 text-white border-purple-electric animate-pulse'
+                    : 'bg-elevated hover:bg-purple-electric/25 text-purple-glow border-white/15'
+                }`}
+              >
+                <FileUp className="h-4 w-4" />
+                <span className="hidden sm:inline text-xs font-semibold">PDF</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  disabled={isUploadingPdf}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadPdf(file);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
             <button
               type="button"
               onClick={isRecording ? onStopRecording : onStartRecording}

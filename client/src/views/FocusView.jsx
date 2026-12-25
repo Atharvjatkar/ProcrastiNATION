@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Circle,
+  Clock,
   LifeBuoy,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -34,8 +37,9 @@ export function FocusView({
   const [stuckLoading, setStuckLoading] = useState(false);
   const [unblockCard, setUnblockCard] = useState(null);
 
-  // Deadline Rescue state
-  const [rescueMinutes, setRescueMinutes] = useState(45);
+  // Deadline Rescue & Replan state
+  const [rescueMinutes, setRescueMinutes] = useState('');
+  const [essentialDeliverables, setEssentialDeliverables] = useState('');
   const [rescueLoading, setRescueLoading] = useState(false);
   const [rescueResult, setRescueResult] = useState(null);
   const [applyingRescue, setApplyingRescue] = useState(false);
@@ -101,15 +105,27 @@ export function FocusView({
     }
   };
 
-  const handleDeadlineRescue = async () => {
+  const handleDeadlineRescue = async (mode = 'rescue') => {
     setRescueLoading(true);
     try {
+      const parsedMin = Number(rescueMinutes);
       const res = await api.deadlineRescue({
         task_id: selectedTask?.id || null,
-        available_minutes: rescueMinutes
+        available_minutes:
+          rescueMinutes !== '' && Number.isFinite(parsedMin) && parsedMin > 0
+            ? parsedMin
+            : mode === 'replan'
+            ? Math.max(5, Math.ceil(secondsLeft / 60))
+            : null,
+        essential_deliverables: essentialDeliverables,
+        mode
       });
       setRescueResult(res);
-      onNotify?.('Deadline Rescue MVP scope ready for approval.');
+      onNotify?.(
+        res.is_realistic
+          ? 'MVP Deadline Rescue ready for approval.'
+          : 'Deadline warning: scope cut to an MVP — review before approving.'
+      );
     } catch (err) {
       onNotify?.(err.message || 'Deadline Rescue failed', 'error');
     } finally {
@@ -122,8 +138,17 @@ export function FocusView({
     setApplyingRescue(true);
     try {
       await onApproveRescuePlan?.(rescueResult.plan.id);
+      const targetDur = Math.min(
+        25,
+        Math.max(2, rescueResult.budget_minutes || 25)
+      );
+      setMinutes(targetDur);
+      setSecondsLeft(targetDur * 60);
+      setRunning(true);
       setRescueResult(null);
-      onNotify?.('Scope cut applied! Locked into MVP survival mode.');
+      onNotify?.(
+        `Rescue approved! ${targetDur}m focus sprint started — completed steps preserved.`
+      );
     } catch (err) {
       onNotify?.(err.message || 'Failed to apply rescue plan', 'error');
     } finally {
@@ -152,7 +177,7 @@ export function FocusView({
         </h1>
         <p className="mt-1 text-xs sm:text-sm text-slate-400">
           Zero feeds, zero tabs. Use &ldquo;I&apos;m stuck&rdquo; or Deadline
-          Rescue whenever friction hits.
+          Rescue whenever friction or time crunch hits.
         </p>
       </div>
 
@@ -234,22 +259,27 @@ export function FocusView({
           {activeTaskObj?.subtasks?.length > 0 && onToggleSubtask && (
             <div className="rounded-xl bg-void/70 border border-white/10 p-3 space-y-1.5">
               <p className="font-mono text-[10px] uppercase text-slate-400">
-                Subtasks Checklist
+                Subtasks Checklist (completed steps stay safe on replan)
               </p>
               {activeTaskObj.subtasks.map((sub) => (
                 <button
                   key={sub.id}
                   type="button"
                   onClick={() => onToggleSubtask(activeTaskObj.id, sub)}
-                  className="w-full flex items-center gap-2 text-left text-xs text-slate-200 hover:text-white"
+                  className="w-full flex items-center justify-between gap-2 text-left text-xs text-slate-200 hover:text-white"
                 >
-                  {sub.is_done ? (
-                    <CheckCircle2 className="h-4 w-4 text-lime-neon shrink-0" />
-                  ) : (
-                    <Circle className="h-4 w-4 text-slate-500 shrink-0" />
-                  )}
-                  <span className={sub.is_done ? 'line-through text-slate-500' : ''}>
-                    {sub.title}
+                  <span className="flex items-center gap-2">
+                    {sub.is_done ? (
+                      <CheckCircle2 className="h-4 w-4 text-lime-neon shrink-0" />
+                    ) : (
+                      <Circle className="h-4 w-4 text-slate-500 shrink-0" />
+                    )}
+                    <span className={sub.is_done ? 'line-through text-slate-500' : ''}>
+                      {sub.title}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {sub.estimated_minutes || 15}m
                   </span>
                 </button>
               ))}
@@ -292,6 +322,15 @@ export function FocusView({
             className="inline-flex items-center gap-1.5 rounded-xl bg-purple-electric/20 hover:bg-purple-electric/35 border border-purple-electric/40 text-purple-glow text-xs font-semibold px-4 py-3 transition"
           >
             <Check className="h-4 w-4" /> Log Complete
+          </button>
+          <button
+            type="button"
+            disabled={rescueLoading}
+            onClick={() => handleDeadlineRescue('replan')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-pink-pulse/15 hover:bg-pink-pulse/25 border border-pink-pulse/35 text-pink-pulse text-xs font-semibold px-4 py-3 transition disabled:opacity-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>I Fell Behind — Replan</span>
           </button>
         </div>
       </div>
@@ -351,54 +390,125 @@ export function FocusView({
               <ShieldAlert className="h-4 w-4 text-pink-pulse" />
               Deadline Rescue
             </h2>
-            <span className="font-mono text-[10px] text-pink-pulse">CUT SCOPE</span>
+            <span className="font-mono text-[10px] text-pink-pulse">MVP CUTTER</span>
           </div>
+          <input
+            type="text"
+            value={essentialDeliverables}
+            onChange={(e) => setEssentialDeliverables(e.target.value)}
+            placeholder="Essential deliverables (e.g. working API + README)"
+            className="w-full rounded-xl bg-void border border-white/15 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-pink-pulse focus:outline-none"
+          />
           <div className="flex items-center gap-2">
-            <label className="text-xs text-slate-400">Minutes left:</label>
+            <label className="text-xs text-slate-400">
+              Time budget (min, blank = auto from deadline):
+            </label>
             <input
               type="number"
-              min={10}
+              min={5}
               max={480}
+              placeholder="Auto"
               value={rescueMinutes}
-              onChange={(e) => setRescueMinutes(Number(e.target.value) || 45)}
+              onChange={(e) => setRescueMinutes(e.target.value)}
               className="w-20 rounded-lg bg-void border border-white/15 px-2.5 py-1.5 font-mono text-xs text-white"
             />
           </div>
           <button
             type="button"
-            onClick={handleDeadlineRescue}
+            onClick={() => handleDeadlineRescue('rescue')}
             disabled={rescueLoading}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-pink-pulse/20 hover:bg-pink-pulse/30 border border-pink-pulse/40 text-pink-pulse font-semibold text-xs py-2.5 transition disabled:opacity-50"
           >
             <ShieldAlert className="h-4 w-4" />
             <span>
               {rescueLoading
-                ? 'Cutting non-essential scope...'
+                ? 'Computing IST timeline & MVP cut...'
                 : 'Activate Deadline Rescue'}
             </span>
           </button>
 
           {rescueResult && (
-            <div className="rounded-xl bg-void/85 border border-pink-pulse/35 p-3.5 space-y-2.5 text-xs">
-              <p className="font-semibold text-white">
-                {rescueResult.rescue_summary}
-              </p>
-              {rescueResult.keep_items?.length > 0 && (
+            <div className="rounded-xl bg-void/90 border border-pink-pulse/40 p-3.5 space-y-3 text-xs">
+              {/* Feasibility & Time Budget Alert */}
+              <div
+                className={`rounded-lg p-2.5 border ${
+                  rescueResult.is_realistic
+                    ? 'bg-blue-cyber/10 border-blue-cyber/30 text-blue-cyber'
+                    : 'bg-pink-pulse/15 border-pink-pulse/40 text-pink-pulse'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {rescueResult.deadline_status.replaceAll('_', ' ')} • Budget:{' '}
+                    {rescueResult.budget_minutes}m
+                  </span>
+                </div>
+                {rescueResult.unrealistic_reason && (
+                  <p className="mt-1 text-[11px] text-white">
+                    {rescueResult.unrealistic_reason}
+                  </p>
+                )}
+              </div>
+
+              <p className="font-semibold text-white">{rescueResult.rescue_summary}</p>
+
+              {/* 2-Minute Action */}
+              {rescueResult.two_minute_action && (
+                <div className="rounded-lg bg-lime-neon/10 border border-lime-neon/35 p-2.5">
+                  <span className="font-mono text-[10px] uppercase text-lime-neon font-bold">
+                    Next 2-Minute Action
+                  </span>
+                  <p className="text-white font-semibold mt-0.5">
+                    {rescueResult.two_minute_action}
+                  </p>
+                </div>
+              )}
+
+              {/* Preserved Completed Steps */}
+              {rescueResult.completed_steps_kept?.length > 0 && (
                 <div>
                   <span className="font-mono text-[10px] text-lime-neon uppercase">
-                    Keep (Ship MVP):
+                    Completed Steps Kept ({rescueResult.completed_steps_kept.length}):
                   </span>
-                  <ul className="mt-1 list-disc list-inside text-slate-200 space-y-0.5">
-                    {rescueResult.keep_items.map((k, i) => (
-                      <li key={i}>{k}</li>
+                  <ul className="mt-1 list-disc list-inside text-slate-400">
+                    {rescueResult.completed_steps_kept.map((c, i) => (
+                      <li key={i} className="line-through">
+                        {c.title}
+                      </li>
                     ))}
                   </ul>
                 </div>
               )}
+
+              {/* Backend-Computed Schedule */}
+              {rescueResult.schedule?.length > 0 && (
+                <div>
+                  <span className="font-mono text-[10px] text-blue-cyber uppercase">
+                    Backend Schedule (IST):
+                  </span>
+                  <div className="mt-1 space-y-1">
+                    {rescueResult.schedule.map((slot, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between gap-2 rounded bg-panel px-2.5 py-1.5"
+                      >
+                        <span className="text-slate-100">{slot.title}</span>
+                        <span className="shrink-0 font-mono text-[10px] text-blue-cyber flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {slot.time_block}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Cut Items */}
               {rescueResult.cut_items?.length > 0 && (
                 <div>
                   <span className="font-mono text-[10px] text-pink-pulse uppercase">
-                    Cut / Defer:
+                    Cut / Deferred to Fit Budget:
                   </span>
                   <ul className="mt-1 list-disc list-inside text-slate-400 space-y-0.5">
                     {rescueResult.cut_items.map((c, i) => (
@@ -407,15 +517,28 @@ export function FocusView({
                   </ul>
                 </div>
               )}
+
+              {/* Starter Outline Preview */}
+              {rescueResult.starter_outline?.content_markdown && (
+                <div className="rounded-lg bg-panel/80 border border-white/10 p-2.5 max-h-36 overflow-y-auto">
+                  <span className="font-mono text-[10px] text-purple-glow uppercase">
+                    {rescueResult.starter_outline.title}
+                  </span>
+                  <p className="mt-1 text-[11px] text-slate-300 whitespace-pre-wrap">
+                    {rescueResult.starter_outline.content_markdown}
+                  </p>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={applyingRescue}
                 onClick={handleApplyRescue}
-                className="w-full rounded-lg bg-lime-neon hover:bg-lime-soft text-void font-display font-bold text-xs py-2 transition disabled:opacity-50"
+                className="w-full rounded-lg bg-lime-neon hover:bg-lime-soft text-void font-display font-bold text-xs py-2.5 transition disabled:opacity-50"
               >
                 {applyingRescue
-                  ? 'Applying scope cut...'
-                  : 'Approve Scope Cut & Update Tasks'}
+                  ? 'Applying rescue & launching focus...'
+                  : 'Approve Rescue, Save Outline & Start Focus'}
               </button>
             </div>
           )}

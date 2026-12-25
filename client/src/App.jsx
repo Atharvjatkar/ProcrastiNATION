@@ -26,6 +26,7 @@ export default function App() {
   const [activities, setActivities] = useState([]);
   const [memories, setMemories] = useState([]);
   const [isPlanning, setIsPlanning] = useState(false);
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const [startingTaskId, setStartingTaskId] = useState(null);
   const [launchPack, setLaunchPack] = useState(null);
@@ -278,6 +279,41 @@ export default function App() {
     return () => clearInterval(id);
   }, [user, health.sarvamConfigured, nudgeIntervalMin, tasks, handleTriggerNudge]);
 
+  const handleUploadPdf = async (file) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      showToast('Please select a PDF file (.pdf).', 'error');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      showToast('PDF must be 15 MB or smaller.', 'error');
+      return;
+    }
+
+    setActiveTab('agent');
+    setIsUploadingPdf(true);
+    try {
+      const lang =
+        voiceLanguage === 'hi-IN' || voiceLanguage === 'mr-IN'
+          ? voiceLanguage
+          : 'en-IN';
+      const res = await api.extractDocument(file, lang);
+      if (res.plan) setActivePlan(res.plan);
+      if (res.messages) setMessages(res.messages);
+      const actRes = await api.getActivity();
+      setActivities(actRes.activities || []);
+      if (res.duplicate) {
+        showToast(res.message || 'Already queued for review.');
+      } else {
+        showToast(`Extracted tasks from "${file.name}". Review & approve!`);
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not extract tasks from PDF', 'error');
+    } finally {
+      setIsUploadingPdf(false);
+    }
+  };
+
   const handleRejectPlan = async (planId) => {
     try {
       const res = await api.rejectPlan(planId);
@@ -428,6 +464,8 @@ export default function App() {
                   onStartForMe={handleStartForMe}
                   startingTaskId={startingTaskId}
                   onNavigate={setActiveTab}
+                  onUploadPdf={handleUploadPdf}
+                  isUploadingPdf={isUploadingPdf}
                   onSpeakSummary={handleSpeakDailyBrief}
                   nudgeLanguage={nudgeLanguage}
                   onNudgeLanguageChange={setNudgeLanguage}
@@ -444,6 +482,7 @@ export default function App() {
                   activePlan={activePlan}
                   artifacts={artifacts}
                   isPlanning={isPlanning}
+                  isUploadingPdf={isUploadingPdf}
                   isExecuting={isExecuting}
                   isRecording={voice.isRecording}
                   isTranscribing={voice.isTranscribing}
@@ -461,6 +500,7 @@ export default function App() {
                   availableSpeakers={health.availableSpeakers || []}
                   sarvamConfigured={health.sarvamConfigured}
                   onSendPrompt={handleSendToAgent}
+                  onUploadPdf={handleUploadPdf}
                   onApprovePlan={handleApprovePlan}
                   onRejectPlan={handleRejectPlan}
                   onApproveArtifactEmail={handleApproveArtifactEmail}

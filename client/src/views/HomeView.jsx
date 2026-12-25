@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  FileUp,
   Flame,
   Mic,
   Sparkles,
@@ -27,6 +28,8 @@ export function HomeView({
   onStartForMe,
   startingTaskId = null,
   onNavigate,
+  onUploadPdf,
+  isUploadingPdf = false,
   onSpeakSummary,
   nudgeLanguage = 'hinglish',
   onNudgeLanguageChange,
@@ -152,6 +155,23 @@ export function HomeView({
               <span>Execute Plan</span>
               <ArrowRight className="h-4 w-4" />
             </button>
+            {onUploadPdf && (
+              <label className="cursor-pointer inline-flex items-center justify-center gap-2 rounded-xl bg-purple-electric/20 hover:bg-purple-electric/35 border border-purple-electric/45 text-purple-glow font-display font-bold text-sm px-4 py-3.5 transition">
+                <FileUp className="h-4 w-4" />
+                <span>{isUploadingPdf ? 'Reading PDF...' : 'Upload PDF'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  disabled={isUploadingPdf}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadPdf(file);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
           </div>
         </form>
 

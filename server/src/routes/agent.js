@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
+import multer from 'multer';
 import { hydrateTasks } from './tasks.js';
 import { extractJsonObject, generateAgentPlan } from '../services/agentPlanner.js';
 import { executePlanActions } from '../services/toolExecutor.js';
 import { computeCalibrationMetrics } from '../services/calibration.js';
 import { ALLOWED_CHAT_MODEL_IDS } from '../services/sarvamClient.js';
+import { extractTasksFromDocumentText } from '../services/documentExtractor.js';
+import { runDeadlineRescue } from '../services/deadlineRescue.js';
 import {
   cleanString,
   validatePositiveInt,
@@ -12,6 +15,11 @@ import {
   ValidationError
 } from '../utils/validation.js';
 import { logActivity } from '../db/database.js';
+
+const pdfUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 }
+});
 
 function hydratePlan(row) {
   if (!row) return null;
@@ -253,6 +261,9 @@ export function createAgentRouter(db, { sarvamClient }) {
     db.prepare(
       'UPDATE agent_plans SET status = ?, updated_at = ? WHERE id = ?'
     ).run('rejected', now, plan.id);
+    db.prepare(
+      'UPDATE document_imports SET status = ?, updated_at = ? WHERE plan_id = ? AND user_id = ?'
+    ).run('rejected', now, plan.id, req.user.id);
 
     db.prepare(
       `INSERT INTO agent_messages (id, user_id, role, content, plan_id, created_at)
@@ -398,6 +409,11 @@ export function createAgentRouter(db, { sarvamClient }) {
       db.prepare(
         'UPDATE agent_plans SET status = ?, updated_at = ? WHERE id = ?'
       ).run(finalStatus, now, plan.id);
+      if (finalStatus === 'executed' || finalStatus === 'partially_executed') {
+        db.prepare(
+          'UPDATE document_imports SET status = ?, updated_at = ? WHERE plan_id = ? AND user_id = ?'
+        ).run('executed', now, plan.id, req.user.id);
+      }
 
       const summaryLines = [
         ...succeeded.map((r) => `✓ ${r.summary}`),
@@ -786,86 +802,76 @@ Respond ONLY with valid JSON:
 
   router.post('/deadline-rescue', async (req, res, next) => {
     try {
-      const availableMinutes = validatePositiveInt(req.body?.available_minutes, 60, 10, 480);
       const taskId = req.body?.task_id || null;
       const allTasks = hydrateTasks(db, req.user.id).filter((t) => t.status !== 'done');
       const targetTasks = taskId
         ? allTasks.filter((t) => t.id === taskId)
-        : allTasks.slice(0, 8);
+        : allTasks.slice(0, 6);
 
       if (targetTasks.length === 0) {
         return res.status(400).json({ error: 'No active tasks to rescue' });
       }
 
-      const completion = await sarvamClient.chatCompletions({
-        messages: [
-          {
-            role: 'system',
-            content: `DEADLINE RESCUE MODE: The user is short on time (${availableMinutes} minutes left) and needs ruthless scope cutting to ship an acceptable MVP before the deadline.
-Identify what to KEEP (minimum viable deliverables) and what to CUT/DEFER, and propose concrete update_task / break_into_subtasks / organize_by_priority actions that fit within ${availableMinutes} minutes.
-
-Respond ONLY with valid JSON:
-{
-  "rescue_summary": "Sharp 1-line survival strategy",
-  "keep_items": ["MVP item 1", "MVP item 2"],
-  "cut_items": ["Non-essential polish cut/deferred"],
-  "proposed_actions": [
-    {
-      "tool": "update_task",
-      "description": "Cut scope & fit deadline",
-      "requiresExplicitApproval": false,
-      "params": { "task_id": "...", "priority": "critical", "estimated_minutes": 45 }
-    }
-  ]
-}`
-          },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              available_minutes: availableMinutes,
-              tasks: targetTasks.map((t) => ({
-                id: t.id,
-                title: t.title,
-                priority: t.priority,
-                due_at: t.due_at,
-                estimated_minutes: t.estimated_minutes,
-                subtasks: t.subtasks.map((s) => s.title)
-              }))
-            })
-          }
-        ],
-        temperature: 0.3,
-        max_tokens: 3500,
-        reasoning_effort: 'low',
-        response_format: { type: 'json_object' },
-        sessionAffinity: req.user.id
+      const rescue = await runDeadlineRescue({
+        sarvamClient,
+        userId: req.user.id,
+        targetTasks,
+        availableMinutesInput: req.body?.available_minutes,
+        essentialDeliverables: req.body?.essential_deliverables || '',
+        mode: cleanString(req.body?.mode || 'rescue', 20) || 'rescue'
       });
 
-      const parsed = extractJsonObject(completion?.choices?.[0]?.message?.content || '');
-      const rescueSummary = cleanString(parsed?.rescue_summary, 250) || 'MVP Scope-Cut Rescue Plan';
-      const keepItems = Array.isArray(parsed?.keep_items)
-        ? parsed.keep_items.map((x) => cleanString(String(x), 200)).filter(Boolean)
-        : [];
-      const cutItems = Array.isArray(parsed?.cut_items)
-        ? parsed.cut_items.map((x) => cleanString(String(x), 200)).filter(Boolean)
-        : [];
+      const primaryTask = targetTasks[0];
+      const proposedActions = [
+        {
+          tool: 'update_task',
+          description: `Rescue scope for "${primaryTask.title}" (${rescue.scheduled_minutes}m MVP)`,
+          requiresExplicitApproval: false,
+          params: {
+            task_id: primaryTask.id,
+            priority: 'critical',
+            estimated_minutes: rescue.scheduled_minutes,
+            mvp_subtasks: rescue.keep_items
+          }
+        },
+        {
+          tool: 'generate_draft',
+          description: `Save ${rescue.starter_outline.title}`,
+          requiresExplicitApproval: false,
+          params: {
+            draft_type: 'starter_draft',
+            title: rescue.starter_outline.title,
+            topic: primaryTask.title,
+            task_id: primaryTask.id,
+            pre_generated_markdown: rescue.starter_outline.content_markdown
+          }
+        },
+        {
+          tool: 'start_focus',
+          description: `Start ${Math.min(25, rescue.budget_minutes)}m emergency focus sprint`,
+          requiresExplicitApproval: false,
+          params: {
+            task_id: primaryTask.id,
+            task_title: primaryTask.title,
+            duration_minutes: Math.min(25, rescue.budget_minutes),
+            goal: rescue.two_minute_action
+          }
+        }
+      ];
 
       const validated = validateStructuredPlanPayload(
         {
-          assistant_reply: rescueSummary,
-          plan_summary: `Deadline Rescue (${availableMinutes}m): ${rescueSummary}`,
+          assistant_reply: rescue.rescue_summary,
+          plan_summary: `Deadline Rescue (${rescue.budget_minutes}m): ${rescue.rescue_summary}`,
           tasks: [],
-          proposed_actions: Array.isArray(parsed?.proposed_actions)
-            ? parsed.proposed_actions
-            : [
-                {
-                  tool: 'organize_by_priority',
-                  description: `Escalate urgent tasks for ${availableMinutes}m rescue`,
-                  params: { rationale: rescueSummary }
-                }
-              ]
+          suggested_schedule: rescue.schedule.map((s) => ({
+            time_block: s.time_block,
+            focus: s.title,
+            estimated_minutes: s.minutes
+          })),
+          proposed_actions: proposedActions
         },
-        rescueSummary
+        rescue.rescue_summary
       );
 
       const now = new Date().toISOString();
@@ -876,7 +882,7 @@ Respond ONLY with valid JSON:
       ).run(
         planId,
         req.user.id,
-        `Deadline Rescue (${availableMinutes}m)`,
+        `Deadline Rescue (${rescue.budget_minutes}m)`,
         validated.plan_summary,
         JSON.stringify(validated.tasks),
         JSON.stringify(validated.suggested_schedule),
@@ -894,19 +900,187 @@ Respond ONLY with valid JSON:
         actionType: 'DEADLINE_RESCUE_DRAFTED',
         entityType: 'agent_plan',
         entityId: planId,
-        title: `Drafted Deadline Rescue plan (${availableMinutes}m cap)`
+        title: `Drafted Deadline Rescue (${rescue.deadline_status}, ${rescue.budget_minutes}m budget)`
       });
 
       return res.json({
-        rescue_summary: rescueSummary,
-        keep_items: keepItems,
-        cut_items: cutItems,
+        ...rescue,
         plan
       });
     } catch (err) {
       return next(err);
     }
   });
+
+  router.post(
+    '/documents/extract',
+    (req, res, next) => {
+      pdfUpload.single('file')(req, res, (err) => {
+        if (err) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            return res
+              .status(413)
+              .json({ error: 'PDF exceeds the 15 MB upload size limit.' });
+          }
+          return res.status(400).json({ error: err.message || 'Upload error' });
+        }
+        return next();
+      });
+    },
+    async (req, res, next) => {
+      try {
+        if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+          return res.status(400).json({ error: 'PDF file is required' });
+        }
+
+        const filename = cleanString(req.file.originalname || 'document.pdf', 160);
+        const isPdfMime =
+          req.file.mimetype === 'application/pdf' ||
+          filename.toLowerCase().endsWith('.pdf');
+        const hasPdfMagic =
+          req.file.buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+
+        if (!isPdfMime || !hasPdfMagic) {
+          return res.status(400).json({
+            error: 'Invalid file type. Please upload a valid PDF document.'
+          });
+        }
+
+        const fileHash = crypto
+          .createHash('sha256')
+          .update(req.file.buffer)
+          .digest('hex');
+
+        const existingImport = db
+          .prepare(
+            `SELECT * FROM document_imports
+             WHERE user_id = ? AND file_hash = ? AND status != 'rejected'
+             ORDER BY created_at DESC LIMIT 1`
+          )
+          .get(req.user.id, fileHash);
+
+        if (existingImport) {
+          if (existingImport.status === 'pending_approval' && existingImport.plan_id) {
+            const existingPlan = hydratePlan(
+              db
+                .prepare('SELECT * FROM agent_plans WHERE id = ? AND user_id = ?')
+                .get(existingImport.plan_id, req.user.id)
+            );
+            if (existingPlan && existingPlan.status === 'pending_approval') {
+              return res.json({
+                duplicate: true,
+                message:
+                  'This exact PDF is already queued for your review. No duplicate tasks created.',
+                document: {
+                  id: existingImport.id,
+                  filename: existingImport.filename,
+                  page_count: existingImport.page_count
+                },
+                plan: existingPlan
+              });
+            }
+          }
+
+          return res.status(409).json({
+            error:
+              'Tasks from this exact PDF were already approved and imported. Reject or delete earlier items before re-importing.',
+            code: 'DUPLICATE_DOCUMENT'
+          });
+        }
+
+        const language = cleanString(req.body?.language || 'en-IN', 20) || 'en-IN';
+        const parsedDoc = await sarvamClient.parseDocument({
+          pdfBuffer: req.file.buffer,
+          filename,
+          language
+        });
+
+        const extracted = await extractTasksFromDocumentText({
+          sarvamClient,
+          userId: req.user.id,
+          filename,
+          rawText: parsedDoc.raw_text
+        });
+
+        const now = new Date().toISOString();
+        const planId = crypto.randomUUID();
+        db.prepare(
+          `INSERT INTO agent_plans (id, user_id, user_prompt, summary, structured_tasks_json, suggested_schedule_json, proposed_actions_json, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`
+        ).run(
+          planId,
+          req.user.id,
+          `PDF Import: ${filename}`,
+          extracted.plan_summary,
+          JSON.stringify(extracted.tasks),
+          JSON.stringify(extracted.suggested_schedule),
+          JSON.stringify(extracted.proposed_actions),
+          now,
+          now
+        );
+
+        const importId = crypto.randomUUID();
+        db.prepare(
+          `INSERT INTO document_imports (id, user_id, file_hash, filename, page_count, raw_text, plan_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)`
+        ).run(
+          importId,
+          req.user.id,
+          fileHash,
+          filename,
+          parsedDoc.page_count || 1,
+          parsedDoc.raw_text,
+          planId,
+          now,
+          now
+        );
+
+        db.prepare(
+          `INSERT INTO agent_messages (id, user_id, role, content, plan_id, created_at)
+           VALUES (?, ?, 'assistant', ?, ?, ?)`
+        ).run(
+          crypto.randomUUID(),
+          req.user.id,
+          `Parsed "${filename}" (${parsedDoc.page_count} page(s)) via Sarvam Vision. ${extracted.assistant_reply}`,
+          planId,
+          now
+        );
+
+        logActivity(db, {
+          userId: req.user.id,
+          actionType: 'DOCUMENT_EXTRACTED',
+          entityType: 'document_import',
+          entityId: importId,
+          title: `Extracted ${extracted.tasks.length} task(s) from "${filename}"`,
+          details: { pageCount: parsedDoc.page_count, jobId: parsedDoc.job_id }
+        });
+
+        const savedPlan = hydratePlan(
+          db.prepare('SELECT * FROM agent_plans WHERE id = ?').get(planId)
+        );
+        const messages = db
+          .prepare(
+            'SELECT * FROM agent_messages WHERE user_id = ? ORDER BY created_at ASC LIMIT 60'
+          )
+          .all(req.user.id);
+
+        return res.status(201).json({
+          duplicate: false,
+          document: {
+            id: importId,
+            filename,
+            page_count: parsedDoc.page_count,
+            job_id: parsedDoc.job_id,
+            raw_text_preview: parsedDoc.raw_text.slice(0, 800)
+          },
+          plan: savedPlan,
+          messages
+        });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
 
   return router;
 }

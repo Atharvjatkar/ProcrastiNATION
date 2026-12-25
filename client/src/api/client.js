@@ -100,6 +100,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ target_language_code })
     }),
+  extractDocument: (file, language = 'en-IN') => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('language', language);
+    return request('/api/agent/documents/extract', {
+      method: 'POST',
+      body: formData
+    });
+  },
   startForMe: (taskId) =>
     request(`/api/agent/tasks/${taskId}/start-for-me`, {
       method: 'POST',

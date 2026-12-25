@@ -21,29 +21,21 @@ test('Step 5: I am stuck unblock and Deadline Rescue scope-cut approval work end
           ]
         };
       }
-      if (sys.includes('DEADLINE RESCUE MODE')) {
-        const userPayload = JSON.parse(messages[1].content);
-        const taskId = userPayload.tasks[0].id;
+      if (sys.includes('DEADLINE RESCUE')) {
         return {
           choices: [
             {
               message: {
                 content: JSON.stringify({
                   rescue_summary: 'Ship working core demo and cut custom animations.',
-                  keep_items: ['Core API demo', '3-slide summary'],
+                  keep_steps: [
+                    { title: 'Core API demo', estimated_minutes: 25 },
+                    { title: '3-slide summary', estimated_minutes: 20 }
+                  ],
                   cut_items: ['Custom SVG animations', 'Bonus appendix'],
-                  proposed_actions: [
-                    {
-                      tool: 'update_task',
-                      description: 'Cut scope to 45m MVP',
-                      requiresExplicitApproval: false,
-                      params: {
-                        task_id: taskId,
-                        priority: 'critical',
-                        estimated_minutes: 45
-                      }
-                    }
-                  ]
+                  two_minute_action: 'Open server/index.js and verify health check.',
+                  starter_outline_title: 'MVP Demo Deck Outline',
+                  starter_outline_markdown: '1. Problem\n2. Live Demo\n3. Impact'
                 })
               }
             }
