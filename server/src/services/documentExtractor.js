@@ -205,9 +205,12 @@ export function validateExtractedDocumentPayload(
 
     const sourceText = cleanString(item.source_text, 400);
     const sourceVerified = verifySourceText(sourceText, rawDocumentText);
-    // Condition: always flag for user review if quote could not be verified in PDF
+    const isOverdue = Boolean(
+      resolvedDate.due_at && new Date(resolvedDate.due_at).getTime() < now.getTime()
+    );
+    // Condition: always flag for user review if quote could not be verified, deadline is relative/ambiguous, or deadline already passed
     const deadlineNeedsReview =
-      resolvedDate.deadline_needs_review || !sourceVerified;
+      resolvedDate.deadline_needs_review || !sourceVerified || isOverdue;
 
     return {
       title,
@@ -220,6 +223,7 @@ export function validateExtractedDocumentPayload(
       deadline_weekday: resolvedDate.deadline_weekday,
       deadline_display: resolvedDate.deadline_display,
       deadline_type: resolvedDate.deadline_type,
+      deadline_is_overdue: isOverdue,
       deadline_needs_review: deadlineNeedsReview,
       deadline_ambiguous: resolvedDate.deadline_ambiguous,
       reference_source: refInfo.referenceSource,
@@ -313,26 +317,56 @@ EXTRACTION RULES:
     }
   ];
 
-  // Extraction call gets NO tools and NO tool_choice.
-  const completion = await sarvamClient.chatCompletions({
-    messages,
-    temperature: 0.1,
-    max_tokens: 4500,
-    reasoning_effort: 'low',
-    response_format: { type: 'json_object' },
-    sessionAffinity: userId
-  });
+  const runOnce = async (extraNote = '', temp = 0.1, effort = 'low') => {
+    const attemptMsgs = extraNote
+      ? [
+          messages[0],
+          { role: 'user', content: `${messages[1].content}\n\nINSTRUCTION: ${extraNote}` }
+        ]
+      : messages;
 
-  const choice = completion?.choices?.[0];
-  if (choice?.finish_reason === 'length') {
-    throw new SarvamApiError(
-      `Document extraction output truncated on chunk ${chunkIndex + 1}/${totalChunks} (token limit reached). Please upload a shorter section or fewer pages per file.`,
-      { status: 422, code: 'DOC_EXTRACTION_TRUNCATED' }
-    );
+    const completion = await sarvamClient.chatCompletions({
+      messages: attemptMsgs,
+      temperature: temp,
+      max_tokens: 4500,
+      reasoning_effort: effort,
+      response_format: { type: 'json_object' },
+      sessionAffinity: userId
+    });
+
+    const choice = completion?.choices?.[0];
+    if (choice?.finish_reason === 'length') {
+      throw new SarvamApiError(
+        `Document extraction output truncated on chunk ${chunkIndex + 1}/${totalChunks} (token limit reached). Please upload a shorter section or fewer pages per file.`,
+        { status: 422, code: 'DOC_EXTRACTION_TRUNCATED' }
+      );
+    }
+    const content = choice?.message?.content || '';
+    return extractJsonObject(content);
+  };
+
+  try {
+    return await runOnce();
+  } catch (err) {
+    if (err instanceof SarvamApiError) {
+      throw err;
+    }
+    try {
+      return await runOnce(
+        'CRITICAL: Return ONLY strict valid JSON with single-line strings and no markdown fences.',
+        0.0,
+        'none'
+      );
+    } catch (retryErr) {
+      if (retryErr instanceof SarvamApiError) {
+        throw retryErr;
+      }
+      throw new SarvamApiError(
+        `Sarvam returned malformed JSON while extracting chunk ${chunkIndex + 1}/${totalChunks}. No tasks were saved — please retry.`,
+        { status: 422, code: 'LLM_INVALID_JSON' }
+      );
+    }
   }
-
-  const content = choice?.message?.content || '';
-  return extractJsonObject(content);
 }
 
 function extractTaskTitleText(task) {

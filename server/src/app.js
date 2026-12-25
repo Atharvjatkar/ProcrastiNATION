@@ -29,7 +29,7 @@ export function isSarvamConfigured() {
   return Boolean(key && key !== 'your_sarvam_api_key_here' && key.trim().length > 10);
 }
 
-export function createApp({ dbPath, sarvamClient } = {}) {
+export function createApp({ dbPath, sarvamClient, sarvamRateLimit } = {}) {
   const resolvedDbPath =
     dbPath ||
     path.resolve(
@@ -48,9 +48,19 @@ export function createApp({ dbPath, sarvamClient } = {}) {
       contentSecurityPolicy: false
     })
   );
+  const allowedOrigins = [
+    process.env.CLIENT_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    'http://localhost:5173'
+  ].filter(Boolean);
   app.use(
     cors({
-      origin: process.env.CLIENT_URL || 'http://localhost:5173',
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true
     })
   );
@@ -64,12 +74,31 @@ export function createApp({ dbPath, sarvamClient } = {}) {
     legacyHeaders: false
   });
 
-  const aiLimiter = rateLimit({
-    windowMs: 5 * 60 * 1000,
-    max: 60,
-    standardHeaders: true,
-    legacyHeaders: false
-  });
+  const sarvamWindowMs =
+    sarvamRateLimit?.windowMs ?? (Number(process.env.SARVAM_RATE_LIMIT_WINDOW_MS) || 60 * 1000);
+  const sarvamMax =
+    sarvamRateLimit?.max ?? (Number(process.env.SARVAM_RATE_LIMIT_MAX) || 25);
+
+  const sarvamLimiter =
+    sarvamRateLimit === false
+      ? (_req, _res, next) => next()
+      : rateLimit({
+          windowMs: sarvamWindowMs,
+          max: sarvamMax,
+          standardHeaders: true,
+          legacyHeaders: false,
+          keyGenerator: (req) => req.user?.id || 'anonymous',
+          validate: false,
+          handler: (_req, res) => {
+            const retryAfterSec = Math.max(1, Math.ceil(sarvamWindowMs / 1000));
+            res.setHeader('Retry-After', String(retryAfterSec));
+            return res.status(429).json({
+              error: `Rate limit exceeded to protect Sarvam AI credits (max ${sarvamMax} requests per ${retryAfterSec}s). Please wait before retrying.`,
+              code: 'RATE_LIMITED',
+              retryAfterSeconds: retryAfterSec
+            });
+          }
+        });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -91,9 +120,19 @@ export function createApp({ dbPath, sarvamClient } = {}) {
   app.use('/api/auth', authLimiter, createAuthRouter(db));
 
   const authGuard = requireAuth(db);
+  const sarvamAgentPaths = [
+    '/api/agent/plan',
+    '/api/agent/plans/:id/approve',
+    '/api/agent/artifacts/:id/translate',
+    '/api/agent/tasks/:taskId/start-for-me',
+    '/api/agent/stuck',
+    '/api/agent/deadline-rescue',
+    '/api/agent/documents/extract'
+  ];
+  app.use(sarvamAgentPaths, authGuard, sarvamLimiter);
   app.use('/api/tasks', authGuard, createTasksRouter(db));
-  app.use('/api/agent', authGuard, aiLimiter, createAgentRouter(db, { sarvamClient: resolvedSarvam }));
-  app.use('/api/voice', authGuard, aiLimiter, createVoiceRouter(db, { sarvamClient: resolvedSarvam }));
+  app.use('/api/agent', authGuard, createAgentRouter(db, { sarvamClient: resolvedSarvam }));
+  app.use('/api/voice', authGuard, sarvamLimiter, createVoiceRouter(db, { sarvamClient: resolvedSarvam }));
   app.use('/api', authGuard, createProductivityRouter(db));
 
   // Serve built React app in production

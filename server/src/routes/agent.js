@@ -8,6 +8,7 @@ import { computeCalibrationMetrics } from '../services/calibration.js';
 import { ALLOWED_CHAT_MODEL_IDS } from '../services/sarvamClient.js';
 import { extractTasksFromDocumentText } from '../services/documentExtractor.js';
 import { runDeadlineRescue } from '../services/deadlineRescue.js';
+import { callSarvamJsonWithRetry } from '../utils/llmJsonRetry.js';
 import {
   cleanString,
   validatePositiveInt,
@@ -603,7 +604,8 @@ export function createAgentRouter(db, { sarvamClient }) {
         .prepare('SELECT title, is_done FROM subtasks WHERE task_id = ? ORDER BY sort_order ASC')
         .all(task.id);
 
-      const completion = await sarvamClient.chatCompletions({
+      const { parsed } = await callSarvamJsonWithRetry({
+        sarvamClient,
         messages: [
           {
             role: 'system',
@@ -632,12 +634,10 @@ Respond ONLY with valid JSON:
         temperature: 0.4,
         max_tokens: 3000,
         reasoning_effort: 'low',
-        response_format: { type: 'json_object' },
-        sessionAffinity: req.user.id
+        sessionAffinity: req.user.id,
+        invalidJsonMessage: 'Sarvam returned invalid JSON while creating starter draft. No changes were saved.'
       });
 
-      const raw = completion?.choices?.[0]?.message?.content || '';
-      const parsed = extractJsonObject(raw);
       const twoMinAction = cleanString(parsed?.two_minute_action, 300);
       const draftMarkdown = cleanString(parsed?.starter_draft_markdown, 8000);
       const draftTitle =
@@ -734,7 +734,8 @@ Respond ONLY with valid JSON:
             .all(task.id)
         : [];
 
-      const completion = await sarvamClient.chatCompletions({
+      const { parsed } = await callSarvamJsonWithRetry({
+        sarvamClient,
         messages: [
           {
             role: 'system',
@@ -757,11 +758,10 @@ Respond ONLY with valid JSON:
         temperature: 0.4,
         max_tokens: 2000,
         reasoning_effort: 'low',
-        response_format: { type: 'json_object' },
-        sessionAffinity: req.user.id
+        sessionAffinity: req.user.id,
+        invalidJsonMessage: 'Sarvam returned invalid JSON for unblock help. No changes were saved.'
       });
 
-      const parsed = extractJsonObject(completion?.choices?.[0]?.message?.content || '');
       const diagnosis = cleanString(parsed?.diagnosis, 300) || 'Friction is usually just an oversized first step.';
       const microStep = cleanString(parsed?.micro_step, 300);
       const starterHint = cleanString(parsed?.starter_hint, 1000);

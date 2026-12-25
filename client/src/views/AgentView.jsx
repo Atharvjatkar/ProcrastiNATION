@@ -768,38 +768,48 @@ export function AgentView({
                                   ~{action.params.estimated_minutes}m
                                 </span>
                               )}
-                              {!isEditingPlan && action.params?.deadline !== undefined && (
-                                <span
-                                  className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
-                                    action.params.deadline === 'not found'
-                                      ? 'bg-white/5 text-slate-400 border-white/15'
-                                      : action.params.deadline_needs_review
-                                      ? 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
-                                      : 'bg-blue-cyber/10 text-blue-cyber border-blue-cyber/30'
-                                  }`}
-                                >
-                                  {action.params.deadline === 'not found'
-                                    ? 'Deadline: Not Found'
-                                    : action.params.deadline_raw &&
-                                      action.params.deadline_type === 'relative'
-                                    ? `${
-                                        action.params.deadline_ambiguous
-                                          ? 'Ambiguous Phrase'
-                                          : 'Relative Phrase'
-                                      } "${action.params.deadline_raw}" → ${
-                                        action.params.deadline_display ||
-                                        `${action.params.deadline_weekday || ''} ${new Date(
-                                          action.params.due_at
-                                        ).toLocaleString()}`
-                                      }`
-                                    : `Due: ${
-                                        action.params.deadline_display ||
-                                        new Date(
-                                          action.params.due_at || action.params.deadline
-                                        ).toLocaleString()
-                                      }`}
-                                </span>
-                              )}
+                              {!isEditingPlan && action.params?.deadline !== undefined && (() => {
+                                const isOverdue =
+                                  action.params.deadline_is_overdue ||
+                                  (action.params.due_at &&
+                                    new Date(action.params.due_at).getTime() < Date.now());
+                                return (
+                                  <span
+                                    className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                                      action.params.deadline === 'not found'
+                                        ? 'bg-white/5 text-slate-400 border-white/15'
+                                        : isOverdue
+                                        ? 'bg-pink-pulse/25 text-pink-pulse border-pink-pulse/60 font-bold'
+                                        : action.params.deadline_needs_review
+                                        ? 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
+                                        : 'bg-blue-cyber/10 text-blue-cyber border-blue-cyber/30'
+                                    }`}
+                                  >
+                                    {action.params.deadline === 'not found'
+                                      ? 'Deadline: Not Found'
+                                      : `${isOverdue ? 'OVERDUE (Deadline Passed) • ' : ''}${
+                                          action.params.deadline_raw &&
+                                          action.params.deadline_type === 'relative'
+                                            ? `${
+                                                action.params.deadline_ambiguous
+                                                  ? 'Ambiguous Phrase'
+                                                  : 'Relative Phrase'
+                                              } "${action.params.deadline_raw}" → ${
+                                                action.params.deadline_display ||
+                                                `${action.params.deadline_weekday || ''} ${new Date(
+                                                  action.params.due_at
+                                                ).toLocaleString()}`
+                                              }`
+                                            : `Due: ${
+                                                action.params.deadline_display ||
+                                                new Date(
+                                                  action.params.due_at || action.params.deadline
+                                                ).toLocaleString()
+                                              }`
+                                        }`}
+                                  </span>
+                                );
+                              })()}
                               {!isEditingPlan && action.params?.source_text && (
                                 <span
                                   title="Checks only whether the quoted text appears in the extracted PDF text — always verify dates and priorities."

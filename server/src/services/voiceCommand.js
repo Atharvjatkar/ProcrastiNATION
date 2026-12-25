@@ -3,6 +3,7 @@ import { formatIstDisplay, resolveDeadlinePhrase } from '../utils/dateResolver.j
 import { buildDailySummary } from '../routes/productivity.js';
 import { extractJsonObject } from './agentPlanner.js';
 import { runDeadlineRescue } from './deadlineRescue.js';
+import { SarvamApiError } from './sarvamClient.js';
 
 const PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 
@@ -317,7 +318,8 @@ async function invokeVoiceRouter({ sarvamClient, userId, cleanedTranscript, pref
     // Fall through to strict JSON retry without tool wrappers
   }
 
-  const fallbackCompletion = await sarvamClient.chatCompletions({
+  let fallbackCompletion;
+  fallbackCompletion = await sarvamClient.chatCompletions({
     messages: [
       {
         role: 'system',
@@ -325,13 +327,24 @@ async function invokeVoiceRouter({ sarvamClient, userId, cleanedTranscript, pref
       },
       { role: 'user', content: userContent }
     ],
-    temperature: 0.1,
+    temperature: 0.0,
     max_tokens: 1500,
     reasoning_effort: 'none',
     response_format: { type: 'json_object' },
     sessionAffinity: userId
   });
-  return parseChoice(fallbackCompletion);
+  try {
+    const parsed = parseChoice(fallbackCompletion);
+    if (!parsed) {
+      throw new Error('Empty JSON payload');
+    }
+    return parsed;
+  } catch {
+    throw new SarvamApiError(
+      'Sarvam AI returned malformed JSON for your voice command after retrying. No tasks were changed — please try again.',
+      { status: 422, code: 'LLM_INVALID_JSON' }
+    );
+  }
 }
 
 export async function processVoiceCommand({
