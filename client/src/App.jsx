@@ -28,6 +28,8 @@ export default function App() {
   const [isPlanning, setIsPlanning] = useState(false);
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
+  const [isRunningVoiceCommand, setIsRunningVoiceCommand] = useState(false);
+  const [voiceCommandResult, setVoiceCommandResult] = useState(null);
   const [startingTaskId, setStartingTaskId] = useState(null);
   const [launchPack, setLaunchPack] = useState(null);
   const [voiceLanguage, setVoiceLanguage] = useState('unknown');
@@ -325,11 +327,98 @@ export default function App() {
     }
   };
 
+  const applyVoiceCommandResponse = useCallback(
+    async (res) => {
+      setVoiceCommandResult(res);
+      if (res?.plan) setActivePlan(res.plan);
+      if (res?.messages) setMessages(res.messages);
+      if (res?.audioBase64) {
+        voice.playBase64Audio(res.audioBase64, res.mimeType || 'audio/wav');
+      }
+      if (res?.status === 'silence') {
+        showToast(res.spoken_reply || 'No speech detected.', 'error');
+      } else if (res?.tts_warning) {
+        showToast(res.tts_warning, 'error');
+      }
+      const actRes = await api.getActivity().catch(() => null);
+      if (actRes?.activities) setActivities(actRes.activities);
+    },
+    [showToast, voice]
+  );
+
+  const handleStartVoiceCommandRecording = (contextTaskId = null) => {
+    voice.startRecording(
+      voiceLanguage,
+      voiceMode,
+      async (blob, filename, shortError) => {
+        if (shortError || !blob) {
+          setVoiceCommandResult({
+            status: 'silence',
+            input_mode: 'audio',
+            transcript: '',
+            spoken_reply:
+              shortError ||
+              'No speech detected — hold Push-to-Talk longer or use the text command fallback.'
+          });
+          showToast(shortError || 'No speech detected.', 'error');
+          return;
+        }
+        setIsRunningVoiceCommand(true);
+        try {
+          const res = await api.voiceCommandAudio(blob, filename, {
+            languageCode: voiceLanguage,
+            mode: voiceMode,
+            contextTaskId,
+            speaker: voiceSpeaker
+          });
+          await applyVoiceCommandResponse(res);
+        } catch (err) {
+          const msg = err.message || 'Voice command failed';
+          setVoiceCommandResult({ status: 'error', error: msg });
+          showToast(msg, 'error');
+        } finally {
+          setIsRunningVoiceCommand(false);
+        }
+      }
+    );
+  };
+
+  const handleRunVoiceCommandText = async (
+    textCommand,
+    { contextTaskId = null, clarifyTaskId = null } = {}
+  ) => {
+    if (!textCommand?.trim()) return;
+    setIsRunningVoiceCommand(true);
+    try {
+      const res = await api.voiceCommandText({
+        textCommand: textCommand.trim(),
+        languageCode: voiceLanguage,
+        contextTaskId,
+        clarifyTaskId,
+        speaker: voiceSpeaker
+      });
+      await applyVoiceCommandResponse(res);
+    } catch (err) {
+      const msg = err.message || 'Voice command failed';
+      setVoiceCommandResult({
+        status: 'error',
+        transcript: textCommand.trim(),
+        error: msg
+      });
+      showToast(msg, 'error');
+    } finally {
+      setIsRunningVoiceCommand(false);
+    }
+  };
+
   const handleApprovePlan = async (planId, selectedActionIndices, editedPlan = null) => {
     setIsExecuting(true);
     try {
       const res = await api.approvePlan(planId, selectedActionIndices, editedPlan);
       setActivePlan(null);
+      setVoiceCommandResult((prev) =>
+        prev?.plan?.id === planId ? { ...prev, status: 'confirmed_executed' } : prev
+      );
       setTasks(res.tasks || []);
       setArtifacts(res.artifacts || []);
       setMessages(res.messages || []);
@@ -478,6 +567,7 @@ export default function App() {
 
               {activeTab === 'agent' && (
                 <AgentView
+                  tasks={tasks}
                   messages={messages}
                   activePlan={activePlan}
                   artifacts={artifacts}
@@ -488,6 +578,9 @@ export default function App() {
                   isTranscribing={voice.isTranscribing}
                   isSpeaking={voice.isSpeaking}
                   recordingSeconds={voice.recordingSeconds}
+                  micDenied={voice.micDenied}
+                  isRunningVoiceCommand={isRunningVoiceCommand}
+                  voiceCommandResult={voiceCommandResult}
                   voiceLanguage={voiceLanguage}
                   onVoiceLanguageChange={setVoiceLanguage}
                   voiceMode={voiceMode}
@@ -509,6 +602,12 @@ export default function App() {
                     voice.startRecording(voiceLanguage, voiceMode)
                   }
                   onStopRecording={voice.stopRecording}
+                  onStartVoiceCommandRecording={handleStartVoiceCommandRecording}
+                  onRunVoiceCommandText={handleRunVoiceCommandText}
+                  onClearVoiceCommand={() => setVoiceCommandResult(null)}
+                  onReplayVoiceAudio={(b64, mime) =>
+                    voice.playBase64Audio(b64, mime)
+                  }
                   onSpeakText={(text) =>
                     voice.speakText(
                       text,

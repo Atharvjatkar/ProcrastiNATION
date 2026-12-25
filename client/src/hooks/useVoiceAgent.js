@@ -6,12 +6,14 @@ export function useVoiceAgent({ onTranscript, onError }) {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [micDenied, setMicDenied] = useState(false);
 
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
   const chunksRef = useRef([]);
   const timerRef = useRef(null);
   const audioRef = useRef(null);
+  const customStopHandlerRef = useRef(null);
 
   const cleanupStream = () => {
     clearInterval(timerRef.current);
@@ -30,16 +32,18 @@ export function useVoiceAgent({ onTranscript, onError }) {
   }, []);
 
   const startRecording = useCallback(
-    async (languageCode = 'unknown', mode = 'transcribe') => {
+    async (languageCode = 'unknown', mode = 'transcribe', onAudioCaptured = null) => {
       if (isRecording || isTranscribing) return;
       if (!navigator.mediaDevices?.getUserMedia) {
-        onError?.('Microphone recording is not supported in this browser.');
+        onError?.('Microphone recording is not supported in this browser. Use the text command fallback.');
         return;
       }
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        setMicDenied(false);
         streamRef.current = stream;
+        customStopHandlerRef.current = typeof onAudioCaptured === 'function' ? onAudioCaptured : null;
 
         const mimeCandidates = [
           'audio/webm;codecs=opus',
@@ -67,18 +71,30 @@ export function useVoiceAgent({ onTranscript, onError }) {
           cleanupStream();
           const finalMime = recorder.mimeType || mimeType || 'audio/webm';
           const blob = new Blob(chunksRef.current, { type: finalMime });
-          if (blob.size < 200) {
-            onError?.('Recording was too short. Hold and speak clearly.');
+          const ext = finalMime.includes('mp4')
+            ? 'm4a'
+            : finalMime.includes('ogg')
+            ? 'ogg'
+            : 'webm';
+
+          if (customStopHandlerRef.current) {
+            const handler = customStopHandlerRef.current;
+            customStopHandlerRef.current = null;
+            if (blob.size < 350) {
+              await handler(null, `voice.${ext}`, 'Silence / clip too short. Hold Push-to-Talk while speaking or type your command.');
+              return;
+            }
+            await handler(blob, `voice.${ext}`, null);
+            return;
+          }
+
+          if (blob.size < 350) {
+            onError?.('Recording was too short or silent. Hold and speak clearly, or use text fallback.');
             return;
           }
 
           setIsTranscribing(true);
           try {
-            const ext = finalMime.includes('mp4')
-              ? 'm4a'
-              : finalMime.includes('ogg')
-              ? 'ogg'
-              : 'webm';
             const res = await api.transcribeAudio(
               blob,
               `voice.${ext}`,
@@ -111,7 +127,16 @@ export function useVoiceAgent({ onTranscript, onError }) {
       } catch (err) {
         cleanupStream();
         setIsRecording(false);
-        onError?.(err.message || 'Microphone permission denied.');
+        const denied =
+          err?.name === 'NotAllowedError' ||
+          err?.name === 'PermissionDeniedError' ||
+          /denied|permission/i.test(err?.message || '');
+        if (denied) {
+          setMicDenied(true);
+          onError?.('Microphone permission denied. Allow mic access in your browser or use the text command fallback.');
+        } else {
+          onError?.(err.message || 'Could not access microphone. Use the text command fallback.');
+        }
       }
     },
     [isRecording, isTranscribing, onError, onTranscript, stopRecording]
@@ -202,9 +227,12 @@ export function useVoiceAgent({ onTranscript, onError }) {
     isTranscribing,
     isSpeaking,
     recordingSeconds,
+    micDenied,
+    clearMicDenied: () => setMicDenied(false),
     startRecording,
     stopRecording,
     stopSpeaking,
+    playBase64Audio,
     speakText,
     speakDailyBrief,
     triggerVoiceNudge

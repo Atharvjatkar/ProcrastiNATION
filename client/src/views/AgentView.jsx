@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bot,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Languages,
   Mail,
   Mic,
+  MicOff,
   Pencil,
   Plus,
   Presentation,
@@ -23,7 +25,18 @@ import {
 } from 'lucide-react';
 import { PriorityBadge } from '../components/PriorityBadge.jsx';
 
+const SAMPLE_VOICE_COMMANDS = [
+  'What should I do next?',
+  'Help me start',
+  'Move this task to tomorrow',
+  'I have only two hours',
+  'Summarise my pending assignments',
+  'आगे क्या करूं?',
+  'हे काम उद्यावर ढकल'
+];
+
 export function AgentView({
+  tasks = [],
   messages = [],
   activePlan = null,
   artifacts = [],
@@ -34,6 +47,9 @@ export function AgentView({
   isTranscribing = false,
   isSpeaking = false,
   recordingSeconds = 0,
+  micDenied = false,
+  isRunningVoiceCommand = false,
+  voiceCommandResult = null,
   voiceLanguage = 'unknown',
   onVoiceLanguageChange,
   voiceMode = 'transcribe',
@@ -51,13 +67,41 @@ export function AgentView({
   onRejectPlan,
   onStartRecording,
   onStopRecording,
+  onStartVoiceCommandRecording,
+  onRunVoiceCommandText,
+  onClearVoiceCommand,
+  onReplayVoiceAudio,
   onSpeakText,
   onStopSpeaking,
   onApproveArtifactEmail,
   onTranslateArtifact
 }) {
   const [input, setInput] = useState('');
+  const [voiceFallbackText, setVoiceFallbackText] = useState('');
+  const [voiceContextTaskId, setVoiceContextTaskId] = useState('');
+  const [pttHolding, setPttHolding] = useState(false);
+  const voiceFallbackInputRef = useRef(null);
   const [selectedArtifact, setSelectedArtifact] = useState(null);
+
+  useEffect(() => {
+    if (!pttHolding) return;
+    const release = () => {
+      setPttHolding(false);
+      onStopRecording?.();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [pttHolding, onStopRecording]);
+
+  useEffect(() => {
+    if (micDenied) {
+      voiceFallbackInputRef.current?.focus();
+    }
+  }, [micDenied]);
   const [copiedId, setCopiedId] = useState(null);
   const [translateTarget, setTranslateTarget] = useState('hi-IN');
   const [translating, setTranslating] = useState(false);
@@ -274,6 +318,295 @@ export function AgentView({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Phase 3: Push-to-Talk Voice Commands + Text Fallback */}
+      <div className="card-surface p-4 sm:p-5 space-y-3 border border-purple-electric/30">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isRunningVoiceCommand}
+              onPointerDown={() => {
+                if (isRecording || isRunningVoiceCommand) return;
+                setPttHolding(true);
+                onStartVoiceCommandRecording?.(voiceContextTaskId || null);
+              }}
+              onKeyDown={(e) => {
+                if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+                  e.preventDefault();
+                  if (isRecording) {
+                    setPttHolding(false);
+                    onStopRecording?.();
+                  } else {
+                    onStartVoiceCommandRecording?.(voiceContextTaskId || null);
+                  }
+                }
+              }}
+              className={`select-none inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition border ${
+                isRecording
+                  ? 'bg-pink-pulse text-white border-pink-pulse shadow-glow-lime animate-pulse'
+                  : 'bg-purple-electric/25 hover:bg-purple-electric/40 text-white border-purple-electric/50'
+              } disabled:opacity-50`}
+              title="Hold to speak a command in English, Hindi, or Marathi — release to run"
+            >
+              {isRecording ? (
+                <>
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Listening ({recordingSeconds}s) • Release to Send</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4 text-lime-neon" />
+                  <span>Hold to Talk (Voice Command)</span>
+                </>
+              )}
+            </button>
+
+            {isRecording && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPttHolding(false);
+                  onStopRecording?.();
+                }}
+                className="rounded-xl bg-panel border border-pink-pulse/40 px-3 py-2 text-[11px] font-semibold text-pink-pulse"
+              >
+                Stop &amp; Run
+              </button>
+            )}
+
+            <select
+              value={voiceContextTaskId}
+              onChange={(e) => setVoiceContextTaskId(e.target.value)}
+              aria-label="Target task for this task voice commands"
+              className="rounded-xl bg-void border border-white/15 px-3 py-2 text-xs text-slate-200 max-w-[220px] focus:outline-none"
+            >
+              <option value="">Target Task: Auto (Ask if unclear)</option>
+              {tasks
+                .filter((t) => t.status !== 'done')
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!voiceFallbackText.trim() || isRunningVoiceCommand) return;
+              onRunVoiceCommandText?.(voiceFallbackText, {
+                contextTaskId: voiceContextTaskId || null
+              });
+            }}
+            className="flex-1 flex items-center gap-2"
+          >
+            <input
+              ref={voiceFallbackInputRef}
+              type="text"
+              value={voiceFallbackText}
+              onChange={(e) => setVoiceFallbackText(e.target.value)}
+              placeholder='Text fallback: e.g. "Move this task to tomorrow" or "I have only two hours"'
+              className="flex-1 rounded-xl bg-void border border-white/15 focus:border-lime-neon focus:outline-none px-3.5 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <button
+              type="submit"
+              disabled={isRunningVoiceCommand || !voiceFallbackText.trim()}
+              className="shrink-0 rounded-xl bg-lime-neon hover:brightness-110 text-void font-bold text-xs px-3.5 py-2 transition disabled:opacity-40"
+            >
+              {isRunningVoiceCommand ? 'Running...' : 'Run Command'}
+            </button>
+          </form>
+        </div>
+
+        {/* Sample Voice Command Chips */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-[10px] uppercase text-slate-400 mr-1">
+            Try:
+          </span>
+          {SAMPLE_VOICE_COMMANDS.map((cmd) => (
+            <button
+              key={cmd}
+              type="button"
+              disabled={isRunningVoiceCommand}
+              onClick={() => {
+                setVoiceFallbackText(cmd);
+                onRunVoiceCommandText?.(cmd, {
+                  contextTaskId: voiceContextTaskId || null
+                });
+              }}
+              className="rounded-lg bg-panel hover:bg-white/10 border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 transition disabled:opacity-40"
+            >
+              {cmd}
+            </button>
+          ))}
+        </div>
+
+        {/* Mic Permission Denied Alert */}
+        {micDenied && (
+          <div className="rounded-xl bg-pink-pulse/15 border border-pink-pulse/40 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-pink-pulse">
+            <MicOff className="h-4 w-4 shrink-0" />
+            <span>
+              Microphone permission denied — allow mic access in browser settings or type your command in the text fallback box above.
+            </span>
+          </div>
+        )}
+
+        {/* Voice Command Transcript + Spoken Reply + Clarification / Confirmation */}
+        {isRunningVoiceCommand && (
+          <div className="rounded-xl bg-void/70 border border-blue-cyber/30 px-3.5 py-2.5 text-xs font-mono text-blue-cyber">
+            Processing via Sarvam Saaras + Sarvam 105B + Bulbul...
+          </div>
+        )}
+
+        {voiceCommandResult && !isRunningVoiceCommand && (
+          <div className="rounded-xl bg-void/80 border border-white/15 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-purple-electric/20 text-purple-glow border border-purple-electric/30 uppercase">
+                  {voiceCommandResult.input_mode === 'audio' ? 'Saaras Voice' : 'Text Fallback'}
+                </span>
+                {voiceCommandResult.language_code && (
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-blue-cyber/15 text-blue-cyber border border-blue-cyber/30">
+                    {voiceCommandResult.language_code}
+                  </span>
+                )}
+                {voiceCommandResult.intent && (
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300">
+                    {voiceCommandResult.intent}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {voiceCommandResult.audioBase64 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onReplayVoiceAudio?.(
+                        voiceCommandResult.audioBase64,
+                        voiceCommandResult.mimeType || 'audio/wav'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-lime-neon/15 border border-lime-neon/40 px-2.5 py-1 text-[11px] font-semibold text-lime-neon"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    Replay Voice
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClearVoiceCommand}
+                  className="text-slate-400 hover:text-white p-1"
+                  title="Dismiss voice command card"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {voiceCommandResult.transcript && (
+              <div className="text-xs text-slate-200">
+                <span className="font-mono text-[10px] uppercase text-slate-400 mr-1.5">
+                  Transcript:
+                </span>
+                <span className="font-semibold text-white">
+                  &ldquo;{voiceCommandResult.transcript}&rdquo;
+                </span>
+              </div>
+            )}
+
+            {voiceCommandResult.status === 'silence' && (
+              <div className="flex items-center gap-2 text-xs text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{voiceCommandResult.spoken_reply}</span>
+              </div>
+            )}
+
+            {voiceCommandResult.status === 'error' && (
+              <div className="flex items-center gap-2 text-xs text-pink-pulse">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                <span>{voiceCommandResult.error || 'Voice command failed. Try again or use text fallback.'}</span>
+              </div>
+            )}
+
+            {voiceCommandResult.spoken_reply && voiceCommandResult.status !== 'silence' && (
+              <p className="text-xs text-slate-200 bg-panel/80 border border-white/10 rounded-lg px-3 py-2">
+                {voiceCommandResult.spoken_reply}
+              </p>
+            )}
+
+            {voiceCommandResult.tts_warning && (
+              <p className="font-mono text-[11px] text-amber-300">
+                Audio note: {voiceCommandResult.tts_warning}
+              </p>
+            )}
+
+            {voiceCommandResult.recommended_task && (
+              <div className="rounded-lg bg-lime-neon/10 border border-lime-neon/35 px-3 py-2 text-xs text-slate-100">
+                <span className="font-mono text-[10px] uppercase text-lime-neon block">
+                  Recommended Next • {voiceCommandResult.recommended_task.priority}
+                </span>
+                <p className="font-semibold">{voiceCommandResult.recommended_task.title}</p>
+                {voiceCommandResult.two_minute_action && (
+                  <p className="text-slate-300 mt-0.5">
+                    2-Min Start: {voiceCommandResult.two_minute_action}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {Array.isArray(voiceCommandResult.pending_tasks) &&
+              voiceCommandResult.pending_tasks.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {voiceCommandResult.pending_tasks.map((pt) => (
+                    <div
+                      key={pt.id}
+                      className="rounded-lg bg-panel border border-white/10 px-3 py-2 text-xs"
+                    >
+                      <p className="font-semibold text-white truncate">{pt.title}</p>
+                      <p className="font-mono text-[10px] text-slate-400">
+                        {pt.priority} • {pt.due_display} • ~{pt.estimated_minutes}m
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+            {voiceCommandResult.needs_clarification &&
+              Array.isArray(voiceCommandResult.candidate_tasks) && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="font-mono text-[10px] uppercase text-pink-pulse">
+                    Clarify which task — click to continue:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {voiceCommandResult.candidate_tasks.map((cand) => (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        onClick={() =>
+                          onRunVoiceCommandText?.(voiceCommandResult.transcript, {
+                            clarifyTaskId: cand.id
+                          })
+                        }
+                        className="rounded-lg bg-pink-pulse/15 hover:bg-pink-pulse/30 border border-pink-pulse/40 px-3 py-1.5 text-xs font-semibold text-white transition"
+                      >
+                        {cand.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {voiceCommandResult.requires_confirmation &&
+              voiceCommandResult.status === 'pending_confirmation' && (
+                <div className="rounded-lg bg-lime-neon/10 border border-lime-neon/40 px-3 py-2 text-xs text-lime-neon font-medium">
+                  No tasks were modified yet — review and approve the Action Plan below to confirm this change.
+                </div>
+              )}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">

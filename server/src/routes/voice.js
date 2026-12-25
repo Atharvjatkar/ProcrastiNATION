@@ -1,8 +1,10 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import multer from 'multer';
 import { cleanString } from '../utils/validation.js';
 import { buildDailySummary } from './productivity.js';
 import { logActivity } from '../db/database.js';
+import { processVoiceCommand, normalizeVoiceLanguageCode } from '../services/voiceCommand.js';
 
 const NUDGE_LANGUAGE_MAP = {
   english: {
@@ -30,6 +32,20 @@ const upload = multer({
   }
 });
 
+function extractTaskKeyterms(db, userId) {
+  const activeTasks = db
+    .prepare(`SELECT title FROM tasks WHERE user_id = ? AND status != 'done' LIMIT 15`)
+    .all(userId);
+  return Array.from(
+    new Set(
+      activeTasks
+        .flatMap((t) => String(t.title || '').split(/\s+/))
+        .map((w) => w.replace(/[^a-zA-Z0-9-]/g, ''))
+        .filter((w) => w.length >= 4 && w.length <= 40)
+    )
+  ).slice(0, 25);
+}
+
 export function createVoiceRouter(db, { sarvamClient }) {
   const router = Router();
 
@@ -46,18 +62,7 @@ export function createVoiceRouter(db, { sarvamClient }) {
         ? 'codemix'
         : cleanString(req.body?.mode || 'transcribe', 20) || 'transcribe';
 
-      // Extract up to 25 domain keyterms from active task titles to bias Saaras v4 accuracy
-      const activeTasks = db
-        .prepare(`SELECT title FROM tasks WHERE user_id = ? AND status != 'done' LIMIT 15`)
-        .all(req.user.id);
-      const keyterms = Array.from(
-        new Set(
-          activeTasks
-            .flatMap((t) => String(t.title || '').split(/\s+/))
-            .map((w) => w.replace(/[^a-zA-Z0-9-]/g, ''))
-            .filter((w) => w.length >= 4 && w.length <= 40)
-        )
-      ).slice(0, 25);
+      const keyterms = extractTaskKeyterms(db, req.user.id);
 
       const result = await sarvamClient.speechToText({
         audioBuffer: req.file.buffer,
@@ -241,6 +246,182 @@ Deliver a punchy, friendly, non-preachy anti-procrastination voice nudge (under 
         request_id: ttsRes.request_id || null,
         audioBase64,
         mimeType: 'audio/wav'
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Phase 3: Unified Voice Command endpoint (Saaras STT or text fallback -> LLM intent/tool router -> Bulbul TTS)
+  router.post('/command', upload.single('audio'), async (req, res, next) => {
+    try {
+      const rawLang = cleanString(req.body?.language_code || 'unknown', 20) || 'unknown';
+      const isHinglish = rawLang === 'hinglish';
+      const sttLanguageCode = isHinglish ? 'hi-IN' : rawLang;
+      const sttMode = isHinglish
+        ? 'codemix'
+        : cleanString(req.body?.mode || 'transcribe', 20) || 'transcribe';
+      const clarifyTaskId = cleanString(req.body?.clarify_task_id || '', 80) || null;
+      const contextTaskId = clarifyTaskId || cleanString(req.body?.context_task_id || '', 80) || null;
+      const speaker = cleanString(req.body?.speaker || '', 40) || undefined;
+      const textFallback = cleanString(req.body?.text_command || '', 1000);
+
+      let transcript = '';
+      let detectedLanguage = rawLang;
+      let inputMode = 'text';
+
+      if (req.file) {
+        inputMode = 'audio';
+        if (!req.file.buffer || req.file.buffer.length < 100) {
+          return res.json({
+            status: 'silence',
+            input_mode: 'audio',
+            transcript: '',
+            language_code: normalizeVoiceLanguageCode(rawLang, ''),
+            spoken_reply: 'No speech detected in that clip. Hold Push-to-Talk firmly or use the text command fallback.',
+            audioBase64: null,
+            mimeType: 'audio/wav'
+          });
+        }
+
+        const keyterms = extractTaskKeyterms(db, req.user.id);
+        const sttResult = await sarvamClient.speechToText({
+          audioBuffer: req.file.buffer,
+          mimeType: req.file.mimetype || 'audio/webm',
+          filename: req.file.originalname || 'voice.webm',
+          languageCode: sttLanguageCode,
+          mode: sttMode,
+          keyterms
+        });
+
+        transcript = cleanString(sttResult?.transcript || '', 1000);
+        if (sttResult?.language_code) {
+          detectedLanguage = sttResult.language_code;
+        }
+
+        if (!transcript) {
+          return res.json({
+            status: 'silence',
+            input_mode: 'audio',
+            transcript: '',
+            language_code: normalizeVoiceLanguageCode(detectedLanguage, ''),
+            spoken_reply: 'Silence detected — Saaras heard no clear words. Try speaking closer or type your command below.',
+            audioBase64: null,
+            mimeType: 'audio/wav'
+          });
+        }
+      } else if (textFallback) {
+        transcript = textFallback;
+      } else {
+        return res.status(400).json({ error: 'Provide either an audio recording or text_command.' });
+      }
+
+      const commandResult = await processVoiceCommand({
+        db,
+        sarvamClient,
+        userId: req.user.id,
+        transcript,
+        languageHint: detectedLanguage !== 'unknown' ? detectedLanguage : rawLang,
+        contextTaskId,
+        isExplicitClarification: Boolean(clarifyTaskId)
+      });
+
+      const now = new Date().toISOString();
+      let savedPlan = null;
+
+      // Save user command + agent confirmation plan when mutation requires user approval
+      if (commandResult.requires_confirmation && Array.isArray(commandResult.proposed_actions)) {
+        const planId = crypto.randomUUID();
+        db.prepare(
+          `INSERT INTO agent_plans (id, user_id, user_prompt, summary, structured_tasks_json, suggested_schedule_json, proposed_actions_json, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '[]', ?, ?, 'pending_approval', ?, ?)`
+        ).run(
+          planId,
+          req.user.id,
+          transcript,
+          commandResult.plan_summary || `Voice Command: ${commandResult.intent}`,
+          JSON.stringify(commandResult.rescue?.schedule || []),
+          JSON.stringify(commandResult.proposed_actions),
+          now,
+          now
+        );
+
+        const rawPlan = db.prepare('SELECT * FROM agent_plans WHERE id = ?').get(planId);
+        savedPlan = {
+          id: rawPlan.id,
+          user_prompt: rawPlan.user_prompt,
+          summary: rawPlan.summary,
+          tasks: [],
+          suggested_schedule: JSON.parse(rawPlan.suggested_schedule_json || '[]'),
+          proposed_actions: JSON.parse(rawPlan.proposed_actions_json || '[]'),
+          status: rawPlan.status,
+          created_at: rawPlan.created_at,
+          updated_at: rawPlan.updated_at
+        };
+
+        db.prepare(
+          `INSERT INTO agent_messages (id, user_id, role, content, plan_id, created_at)
+           VALUES (?, ?, 'user', ?, NULL, ?)`
+        ).run(crypto.randomUUID(), req.user.id, `[Voice] ${transcript}`, now);
+
+        db.prepare(
+          `INSERT INTO agent_messages (id, user_id, role, content, plan_id, created_at)
+           VALUES (?, ?, 'assistant', ?, ?, ?)`
+        ).run(crypto.randomUUID(), req.user.id, commandResult.spoken_reply, planId, now);
+      }
+
+      // Synthesize Bulbul spoken reply (surface tts_warning cleanly if TTS transiently fails)
+      let audioBase64 = null;
+      let ttsWarning = null;
+      const ttsLang = commandResult.language_code || 'en-IN';
+      if (commandResult.spoken_reply) {
+        try {
+          const ttsRes = await sarvamClient.textToSpeech({
+            text: commandResult.spoken_reply,
+            languageCode: ttsLang,
+            ...(speaker ? { speaker } : {})
+          });
+          audioBase64 = Array.isArray(ttsRes?.audios) ? ttsRes.audios.join('') : null;
+          if (!audioBase64) {
+            ttsWarning = 'Sarvam Bulbul returned empty audio data.';
+          }
+        } catch (ttsErr) {
+          ttsWarning = ttsErr.message || 'Voice synthesis failed; showing text response.';
+        }
+      }
+
+      logActivity(db, {
+        userId: req.user.id,
+        actionType: 'VOICE_COMMAND',
+        entityType: 'voice',
+        entityId: savedPlan?.id || commandResult.target_task?.id || null,
+        title: `Voice (${inputMode}): "${transcript.slice(0, 60)}" → ${commandResult.intent} (${commandResult.status})`,
+        details: {
+          intent: commandResult.intent,
+          status: commandResult.status,
+          language_code: ttsLang,
+          requires_confirmation: Boolean(commandResult.requires_confirmation)
+        }
+      });
+
+      const messages = savedPlan
+        ? db
+            .prepare('SELECT * FROM agent_messages WHERE user_id = ? ORDER BY created_at ASC LIMIT 60')
+            .all(req.user.id)
+            .map((m) => ({
+              ...m,
+              tool_results: m.tool_results_json ? JSON.parse(m.tool_results_json) : null
+            }))
+        : null;
+
+      return res.json({
+        ...commandResult,
+        input_mode: inputMode,
+        audioBase64,
+        mimeType: 'audio/wav',
+        ...(ttsWarning ? { tts_warning: ttsWarning } : {}),
+        ...(savedPlan ? { plan: savedPlan } : {}),
+        ...(messages ? { messages } : {})
       });
     } catch (err) {
       return next(err);

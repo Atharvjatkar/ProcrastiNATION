@@ -155,5 +155,43 @@ export const api = {
     request('/api/voice/nudge', {
       method: 'POST',
       body: JSON.stringify({ language, task_id, reason, speaker })
+    }),
+  voiceCommandAudio: (
+    blob,
+    filename = 'voice.webm',
+    {
+      languageCode = 'unknown',
+      mode = 'transcribe',
+      contextTaskId = null,
+      speaker = 'shubh'
+    } = {}
+  ) => {
+    const formData = new FormData();
+    formData.append('audio', blob, filename);
+    formData.append('language_code', languageCode);
+    formData.append('mode', mode);
+    if (contextTaskId) formData.append('context_task_id', contextTaskId);
+    if (speaker) formData.append('speaker', speaker);
+    return request('/api/voice/command', {
+      method: 'POST',
+      body: formData
+    });
+  },
+  voiceCommandText: ({
+    textCommand,
+    languageCode = 'unknown',
+    contextTaskId = null,
+    clarifyTaskId = null,
+    speaker = 'shubh'
+  }) =>
+    request('/api/voice/command', {
+      method: 'POST',
+      body: JSON.stringify({
+        text_command: textCommand,
+        language_code: languageCode,
+        ...(contextTaskId ? { context_task_id: contextTaskId } : {}),
+        ...(clarifyTaskId ? { clarify_task_id: clarifyTaskId } : {}),
+        speaker
+      })
     })
 };
