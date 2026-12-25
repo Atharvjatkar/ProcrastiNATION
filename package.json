@@ -1,0 +1,22 @@
+{
+  "name": "procrastination-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ProcrastiNATION — AI Anti-Procrastination Execution Agent powered by Sarvam AI",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c magenta,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test",
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "dependencies": {
+    "sarvamai": "^1.1.25"
+  }
+}
