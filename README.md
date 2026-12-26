@@ -37,14 +37,14 @@ An AI-powered anti-procrastination task-execution agent powered by **Sarvam AI**
    NODE_ENV=production npm start
    ```
 
-## Deploying on Render
+## Deploying on Render (Free Tier Demo)
 
 1. Push the `ProcrastiNATION` directory to its own GitHub repository (ensure `.env` is excluded).
 2. Create a new **Blueprint** or **Web Service** on Render using `render.yaml`:
-   - **Plan:** `starter` (with `1 GB` persistent disk mounted at `/var/data`)
+   - **Plan:** `free` (no paid persistent disk; demo SQLite data resets when the service spins down or redeploys)
    - **Runtime:** Node (`>=22.13.0`, pinned via `.node-version`)
    - **Build Command:** `npm run install:all && npm run build`
    - **Start Command:** `npm start`
    - **Health Check:** `/api/health`
-   - **Database:** `DATABASE_PATH=/var/data/procrastination.db`
+   - **Database:** `DATABASE_PATH=./data/procrastination.db` (auto-created on startup)
 3. Set `SARVAM_API_KEY` in Render Environment Variables (`SESSION_SECRET` auto-generates).
