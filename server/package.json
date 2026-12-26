@@ -16,7 +16,6 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "multer": "^2.0.1",
-    "procrastination-app": "file:..",
     "sarvamai": "^1.1.25"
   }
 }
