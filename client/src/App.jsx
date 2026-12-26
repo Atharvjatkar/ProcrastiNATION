@@ -203,6 +203,27 @@ export default function App() {
     showToast('AI memory vault cleared.');
   };
 
+  const handleResetDemoData = async () => {
+    try {
+      await api.resetDemoData();
+      setTasks([]);
+      setFocusTask(null);
+      setFocusMinutesToday(0);
+      setMessages([]);
+      setActivePlan(null);
+      setArtifacts([]);
+      setToolCalls([]);
+      setMemories([]);
+      setLaunchPack(null);
+      setVoiceCommandResult(null);
+      await loadWorkspace();
+      setActiveTab('home');
+      showToast('Demo workspace reset cleanly.');
+    } catch (err) {
+      showToast(err.message || 'Could not reset demo data', 'error');
+    }
+  };
+
   const handleSendToAgent = async (promptText) => {
     setActiveTab('agent');
     const optimisticId = `temp-${Date.now()}`;
@@ -530,6 +551,7 @@ export default function App() {
         sarvamConfigured={health.sarvamConfigured}
         user={user}
         onLogout={handleLogout}
+        onResetDemoData={handleResetDemoData}
       />
 
       <main className="lg:pl-64 pb-24 lg:pb-10">

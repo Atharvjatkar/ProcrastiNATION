@@ -202,13 +202,6 @@ export function createProductivityRouter(db) {
 
   router.delete('/memory', (req, res) => {
     db.prepare('DELETE FROM ai_memories WHERE user_id = ?').run(req.user.id);
-    if (taskId) {
-      db.prepare(
-        `UPDATE tasks
-         SET actual_minutes = actual_minutes + ?, updated_at = ?
-         WHERE id = ? AND user_id = ?`
-      ).run(durationMinutes, endedAt.toISOString(), taskId, req.user.id);
-    }
 
     logActivity(db, {
       userId: req.user.id,
@@ -217,6 +210,47 @@ export function createProductivityRouter(db) {
       title: 'Cleared all AI memory entries'
     });
     return res.json({ ok: true });
+  });
+
+  // Safe per-user demo reset requiring explicit confirmation; never touches other users or auth accounts/sessions
+  router.post('/demo/reset', (req, res) => {
+    if (req.body?.confirm !== 'RESET_DEMO') {
+      return res.status(400).json({
+        error: 'Explicit confirmation required: pass confirm="RESET_DEMO" to clear your workspace.',
+        code: 'CONFIRMATION_REQUIRED'
+      });
+    }
+
+    const userId = req.user.id;
+    db.exec('BEGIN');
+    try {
+      const deleted = {
+        subtasks: db.prepare('DELETE FROM subtasks WHERE user_id = ?').run(userId).changes,
+        tool_calls: db.prepare('DELETE FROM tool_calls WHERE user_id = ?').run(userId).changes,
+        document_imports: db.prepare('DELETE FROM document_imports WHERE user_id = ?').run(userId).changes,
+        artifacts: db.prepare('DELETE FROM artifacts WHERE user_id = ?').run(userId).changes,
+        focus_sessions: db.prepare('DELETE FROM focus_sessions WHERE user_id = ?').run(userId).changes,
+        agent_messages: db.prepare('DELETE FROM agent_messages WHERE user_id = ?').run(userId).changes,
+        agent_plans: db.prepare('DELETE FROM agent_plans WHERE user_id = ?').run(userId).changes,
+        ai_memories: db.prepare('DELETE FROM ai_memories WHERE user_id = ?').run(userId).changes,
+        tasks: db.prepare('DELETE FROM tasks WHERE user_id = ?').run(userId).changes,
+        activity_logs: db.prepare('DELETE FROM activity_logs WHERE user_id = ?').run(userId).changes
+      };
+
+      logActivity(db, {
+        userId,
+        actionType: 'DEMO_RESET',
+        entityType: 'workspace',
+        entityId: userId,
+        title: 'Reset demo workspace (cleared current user data only)'
+      });
+
+      db.exec('COMMIT');
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   });
 
   return router;

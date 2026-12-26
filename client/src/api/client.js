@@ -156,6 +156,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ language, task_id, reason, speaker })
     }),
+  resetDemoData: () =>
+    request('/api/demo/reset', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: 'RESET_DEMO' })
+    }),
   voiceCommandAudio: (
     blob,
     filename = 'voice.webm',

@@ -173,3 +173,149 @@ test('Hardening Item 4: Rate limiting protects Sarvam routes with 429 while leav
     db.close();
   }
 });
+
+test('Security: IP-based account creation & Sarvam credit limits enforce X-Forwarded-For behind Render proxy', async () => {
+  const { app, db } = createApp({
+    dbPath: ':memory:',
+    authCreationRateLimit: { windowMs: 60_000, max: 2 },
+    sarvamRateLimit: { windowMs: 60_000, max: 5, ipMax: 2 },
+    sarvamClient: {
+      async chatCompletions() {
+        return {
+          choices: [{ message: { content: JSON.stringify({ intent: 'what_next', response_language_code: 'en-IN', spoken_reply: 'Start Task.' }) } }]
+        };
+      },
+      async textToSpeech() {
+        return { audios: [Buffer.from('RIFFok').toString('base64')] };
+      }
+    }
+  });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const ipAHeaders = { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' };
+    const ipBHeaders = { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.11' };
+
+    // 1. Account/session creation limit on IP A: 1st guest (201), 2nd register (201), 3rd blocked (429)
+    const g1 = await fetch(`${base}/api/auth/guest`, { method: 'POST', headers: ipAHeaders });
+    assert.equal(g1.status, 201);
+    const cookieA1 = g1.headers.get('set-cookie').split(';')[0];
+
+    const reg2 = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: ipAHeaders,
+      body: JSON.stringify({ username: 'user_proxy_a2', password: 'password123' })
+    });
+    assert.equal(reg2.status, 201);
+    const cookieA2 = reg2.headers.get('set-cookie').split(';')[0];
+
+    const g3Blocked = await fetch(`${base}/api/auth/guest`, { method: 'POST', headers: ipAHeaders });
+    assert.equal(g3Blocked.status, 429);
+    assert.equal((await g3Blocked.json()).code, 'ACCOUNT_RATE_LIMITED');
+
+    // Different forwarded IP B still creates cleanly
+    const gB = await fetch(`${base}/api/auth/guest`, { method: 'POST', headers: ipBHeaders });
+    assert.equal(gB.status, 201);
+    const cookieB = gB.headers.get('set-cookie').split(';')[0];
+
+    // 2. Rotating accounts on same IP A shares Sarvam IP limit (ipMax: 2 vs user max: 5)
+    const v1 = await fetch(`${base}/api/voice/command`, {
+      method: 'POST',
+      headers: { ...ipAHeaders, Cookie: cookieA1 },
+      body: JSON.stringify({ text_command: 'What next?' })
+    });
+    const v2 = await fetch(`${base}/api/voice/command`, {
+      method: 'POST',
+      headers: { ...ipAHeaders, Cookie: cookieA2 },
+      body: JSON.stringify({ text_command: 'What next?' })
+    });
+    const v3Blocked = await fetch(`${base}/api/voice/command`, {
+      method: 'POST',
+      headers: { ...ipAHeaders, Cookie: cookieA2 },
+      body: JSON.stringify({ text_command: 'What next?' })
+    });
+    assert.equal(v1.status, 200);
+    assert.equal(v2.status, 200);
+    assert.equal(v3Blocked.status, 429);
+
+    // IP B's Sarvam quota is unaffected
+    const vB = await fetch(`${base}/api/voice/command`, {
+      method: 'POST',
+      headers: { ...ipBHeaders, Cookie: cookieB },
+      body: JSON.stringify({ text_command: 'What next?' })
+    });
+    assert.equal(vB.status, 200);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    db.close();
+  }
+});
+
+test('Safe Demo Reset: requires confirmation, clears only current user demo data, and preserves other users and auth session', async () => {
+  const { app, db } = createApp({ dbPath: ':memory:' });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const uA = await fetch(`${base}/api/auth/guest`, { method: 'POST' });
+    const cookieA = uA.headers.get('set-cookie').split(';')[0];
+    const hA = { 'Content-Type': 'application/json', Cookie: cookieA };
+
+    const uB = await fetch(`${base}/api/auth/guest`, { method: 'POST' });
+    const cookieB = uB.headers.get('set-cookie').split(';')[0];
+    const hB = { 'Content-Type': 'application/json', Cookie: cookieB };
+
+    // Populate User A & User B data
+    const taskA = await fetch(`${base}/api/tasks`, {
+      method: 'POST',
+      headers: hA,
+      body: JSON.stringify({ title: 'User A Demo Task', priority: 'high', subtasks: [{ title: 'Sub A', estimated_minutes: 10 }] })
+    }).then((r) => r.json()).then((d) => d.task);
+    await fetch(`${base}/api/focus`, { method: 'POST', headers: hA, body: JSON.stringify({ task_id: taskA.id, duration_minutes: 15 }) });
+    await fetch(`${base}/api/memory`, { method: 'POST', headers: hA, body: JSON.stringify({ key: 'pref', value: 'morning' }) });
+
+    await fetch(`${base}/api/tasks`, {
+      method: 'POST',
+      headers: hB,
+      body: JSON.stringify({ title: 'User B Untouched Task', priority: 'medium' })
+    });
+    await fetch(`${base}/api/memory`, { method: 'POST', headers: hB, body: JSON.stringify({ key: 'lang', value: 'mr-IN' }) });
+
+    // Missing confirmation rejects with 400 and deletes nothing
+    const badReset = await fetch(`${base}/api/demo/reset`, {
+      method: 'POST',
+      headers: hA,
+      body: JSON.stringify({})
+    });
+    assert.equal(badReset.status, 400);
+    assert.equal((await badReset.json()).code, 'CONFIRMATION_REQUIRED');
+    assert.equal((await fetch(`${base}/api/tasks`, { headers: hA }).then((r) => r.json())).tasks.length, 1);
+
+    // Explicit confirmation clears ONLY User A's demo data while preserving session
+    const goodReset = await fetch(`${base}/api/demo/reset`, {
+      method: 'POST',
+      headers: hA,
+      body: JSON.stringify({ confirm: 'RESET_DEMO' })
+    });
+    assert.equal(goodReset.status, 200);
+    const resetBody = await goodReset.json();
+    assert.equal(resetBody.ok, true);
+    assert.equal(resetBody.deleted.tasks, 1);
+
+    assert.equal((await fetch(`${base}/api/auth/me`, { headers: hA })).status, 200);
+    assert.equal((await fetch(`${base}/api/tasks`, { headers: hA }).then((r) => r.json())).tasks.length, 0);
+    assert.equal((await fetch(`${base}/api/memory`, { headers: hA }).then((r) => r.json())).memories.length, 0);
+    assert.equal((await fetch(`${base}/api/focus`, { headers: hA }).then((r) => r.json())).sessions.length, 0);
+
+    // User B's task and memory remain intact
+    const bTasks = await fetch(`${base}/api/tasks`, { headers: hB }).then((r) => r.json());
+    const bMems = await fetch(`${base}/api/memory`, { headers: hB }).then((r) => r.json());
+    assert.equal(bTasks.tasks.length, 1);
+    assert.equal(bTasks.tasks[0].title, 'User B Untouched Task');
+    assert.equal(bMems.memories.length, 1);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    db.close();
+  }
+});

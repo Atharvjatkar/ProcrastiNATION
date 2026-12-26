@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Home,
   Bot,
@@ -6,6 +7,8 @@ import {
   Activity,
   Sparkles,
   LogOut,
+  RotateCcw,
+  ShieldAlert,
   User
 } from 'lucide-react';
 import { BrandMark } from './BrandMark.jsx';
@@ -24,8 +27,22 @@ export function Navigation({
   pendingCount = 0,
   sarvamConfigured = false,
   user = null,
-  onLogout
+  onLogout,
+  onResetDemoData
 }) {
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  const handleConfirmReset = async () => {
+    if (!onResetDemoData || resetting) return;
+    setResetting(true);
+    try {
+      await onResetDemoData();
+      setConfirmResetOpen(false);
+    } finally {
+      setResetting(false);
+    }
+  };
   return (
     <>
       {/* Desktop Left Rail */}
@@ -109,15 +126,28 @@ export function Navigation({
                   </p>
                 </div>
               </div>
-              {onLogout && (
-                <button
-                  onClick={onLogout}
-                  title="Sign out"
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-pink-pulse hover:bg-white/5 transition"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <div className="flex items-center gap-1">
+                {onResetDemoData && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetOpen(true)}
+                    title="Reset my demo workspace"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-white/5 transition"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    title="Sign out"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-pink-pulse hover:bg-white/5 transition"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -141,8 +171,19 @@ export function Navigation({
             />
             {sarvamConfigured ? 'Sarvam Live' : 'API Key Needed'}
           </span>
+          {user && onResetDemoData && (
+            <button
+              type="button"
+              onClick={() => setConfirmResetOpen(true)}
+              title="Reset my demo workspace"
+              className="p-2 rounded-lg bg-panel border border-white/10 text-slate-300 hover:text-amber-300"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
           {user && onLogout && (
             <button
+              type="button"
               onClick={onLogout}
               title="Sign out"
               className="p-2 rounded-lg bg-panel border border-white/10 text-slate-300"
@@ -152,6 +193,47 @@ export function Navigation({
           )}
         </div>
       </header>
+
+      {/* Demo Reset Confirmation Modal */}
+      {confirmResetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-surface border border-pink-pulse/40 p-5 space-y-4 shadow-glow-purple">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-pink-pulse/15 text-pink-pulse border border-pink-pulse/30 shrink-0">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold text-white">
+                  Reset Your Demo Data?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  This clears only your account&apos;s tasks, uploaded PDF imports,
+                  pending plans, generated outputs, focus sessions, and AI memory.
+                  Your sign-in session and other users are not affected.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setConfirmResetOpen(false)}
+                className="rounded-xl bg-panel hover:bg-white/10 border border-white/15 px-3.5 py-2 text-xs font-semibold text-slate-200 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleConfirmReset}
+                className="rounded-xl bg-pink-pulse hover:brightness-110 text-white px-4 py-2 text-xs font-bold transition disabled:opacity-50"
+              >
+                {resetting ? 'Resetting...' : 'Yes, Reset My Demo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Bottom Dock */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-lg border-t border-white/10 px-2 py-1.5">

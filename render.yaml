@@ -27,7 +27,13 @@ services:
         value: shubh
       - key: SARVAM_RATE_LIMIT_MAX
         value: "25"
+      - key: SARVAM_IP_RATE_LIMIT_MAX
+        value: "35"
       - key: SARVAM_RATE_LIMIT_WINDOW_MS
         value: "60000"
+      - key: AUTH_CREATION_RATE_LIMIT_MAX
+        value: "10"
+      - key: AUTH_CREATION_RATE_LIMIT_WINDOW_MS
+        value: "900000"
       - key: DATABASE_PATH
         value: /var/data/procrastination.db

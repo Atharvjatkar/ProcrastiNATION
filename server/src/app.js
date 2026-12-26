@@ -29,7 +29,7 @@ export function isSarvamConfigured() {
   return Boolean(key && key !== 'your_sarvam_api_key_here' && key.trim().length > 10);
 }
 
-export function createApp({ dbPath, sarvamClient, sarvamRateLimit } = {}) {
+export function createApp({ dbPath, sarvamClient, sarvamRateLimit, authCreationRateLimit } = {}) {
   const resolvedDbPath =
     dbPath ||
     path.resolve(
@@ -74,30 +74,73 @@ export function createApp({ dbPath, sarvamClient, sarvamRateLimit } = {}) {
     legacyHeaders: false
   });
 
+  const authCreationWindowMs =
+    authCreationRateLimit?.windowMs ??
+    (Number(process.env.AUTH_CREATION_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000);
+  const authCreationMax =
+    authCreationRateLimit?.max ?? (Number(process.env.AUTH_CREATION_RATE_LIMIT_MAX) || 10);
+
+  const accountCreationLimiter =
+    authCreationRateLimit === false
+      ? (_req, _res, next) => next()
+      : rateLimit({
+          windowMs: authCreationWindowMs,
+          max: authCreationMax,
+          standardHeaders: true,
+          legacyHeaders: false,
+          handler: (_req, res) => {
+            const retryAfterSec = Math.max(1, Math.ceil(authCreationWindowMs / 1000));
+            res.setHeader('Retry-After', String(retryAfterSec));
+            return res.status(429).json({
+              error: `Too many accounts or guest sessions created from your IP (max ${authCreationMax} per ${retryAfterSec}s). Please wait before creating another.`,
+              code: 'ACCOUNT_RATE_LIMITED',
+              retryAfterSeconds: retryAfterSec
+            });
+          }
+        });
+
   const sarvamWindowMs =
     sarvamRateLimit?.windowMs ?? (Number(process.env.SARVAM_RATE_LIMIT_WINDOW_MS) || 60 * 1000);
-  const sarvamMax =
+  const sarvamUserMax =
     sarvamRateLimit?.max ?? (Number(process.env.SARVAM_RATE_LIMIT_MAX) || 25);
+  const sarvamIpMax =
+    sarvamRateLimit?.ipMax ??
+    (Number(process.env.SARVAM_IP_RATE_LIMIT_MAX) || Math.max(sarvamUserMax, 35));
 
-  const sarvamLimiter =
+  const sarvamRateLimitHandler = (maxLimit) => (_req, res) => {
+    const retryAfterSec = Math.max(1, Math.ceil(sarvamWindowMs / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      error: `Rate limit exceeded to protect Sarvam AI credits (max ${maxLimit} requests per ${retryAfterSec}s). Please wait before retrying.`,
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: retryAfterSec
+    });
+  };
+
+  // IP-based limit (honors trust proxy = 1 on Render) so rotating guest accounts cannot bypass credits protection
+  const sarvamIpLimiter =
     sarvamRateLimit === false
       ? (_req, _res, next) => next()
       : rateLimit({
           windowMs: sarvamWindowMs,
-          max: sarvamMax,
+          max: sarvamIpMax,
+          standardHeaders: true,
+          legacyHeaders: false,
+          handler: sarvamRateLimitHandler(sarvamIpMax)
+        });
+
+  // Per-user limit in addition to IP limit
+  const sarvamUserLimiter =
+    sarvamRateLimit === false
+      ? (_req, _res, next) => next()
+      : rateLimit({
+          windowMs: sarvamWindowMs,
+          max: sarvamUserMax,
           standardHeaders: true,
           legacyHeaders: false,
           keyGenerator: (req) => req.user?.id || 'anonymous',
           validate: false,
-          handler: (_req, res) => {
-            const retryAfterSec = Math.max(1, Math.ceil(sarvamWindowMs / 1000));
-            res.setHeader('Retry-After', String(retryAfterSec));
-            return res.status(429).json({
-              error: `Rate limit exceeded to protect Sarvam AI credits (max ${sarvamMax} requests per ${retryAfterSec}s). Please wait before retrying.`,
-              code: 'RATE_LIMITED',
-              retryAfterSeconds: retryAfterSec
-            });
-          }
+          handler: sarvamRateLimitHandler(sarvamUserMax)
         });
 
   app.get('/api/health', (_req, res) => {
@@ -117,6 +160,7 @@ export function createApp({ dbPath, sarvamClient, sarvamRateLimit } = {}) {
     });
   });
 
+  app.use(['/api/auth/register', '/api/auth/guest'], accountCreationLimiter);
   app.use('/api/auth', authLimiter, createAuthRouter(db));
 
   const authGuard = requireAuth(db);
@@ -129,10 +173,16 @@ export function createApp({ dbPath, sarvamClient, sarvamRateLimit } = {}) {
     '/api/agent/deadline-rescue',
     '/api/agent/documents/extract'
   ];
-  app.use(sarvamAgentPaths, authGuard, sarvamLimiter);
+  app.use(sarvamAgentPaths, authGuard, sarvamIpLimiter, sarvamUserLimiter);
   app.use('/api/tasks', authGuard, createTasksRouter(db));
   app.use('/api/agent', authGuard, createAgentRouter(db, { sarvamClient: resolvedSarvam }));
-  app.use('/api/voice', authGuard, sarvamLimiter, createVoiceRouter(db, { sarvamClient: resolvedSarvam }));
+  app.use(
+    '/api/voice',
+    authGuard,
+    sarvamIpLimiter,
+    sarvamUserLimiter,
+    createVoiceRouter(db, { sarvamClient: resolvedSarvam })
+  );
   app.use('/api', authGuard, createProductivityRouter(db));
 
   // Serve built React app in production
