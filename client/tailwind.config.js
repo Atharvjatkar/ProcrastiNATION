@@ -4,45 +4,33 @@ export default {
   theme: {
     extend: {
       colors: {
-        void: '#07080D',
-        surface: '#0E1019',
-        panel: '#141724',
-        elevated: '#1B1F30',
-        purple: {
-          electric: '#8B5CF6',
-          bright: '#A855F7',
-          glow: '#C084FC'
+        void: '#0B0A09',
+        surface: '#13110F',
+        panel: '#1A1714',
+        elevated: '#231F1B',
+        parchment: '#F3ECE1',
+        stone: {
+          light: '#F5EFE6',
+          muted: '#B6ACA0',
+          dim: '#877D71'
         },
-        lime: {
-          neon: '#B8FF2E',
-          soft: '#D4FF7A'
+        amber: {
+          action: '#D9822B',
+          bright: '#E5923C'
         },
-        blue: {
-          cyber: '#38BDF8',
-          deep: '#2563EB'
+        rust: {
+          alert: '#E8846B',
+          deep: '#A63A2B'
         },
-        pink: {
-          pulse: '#F472B6'
+        sage: {
+          ok: '#8FA876'
         }
       },
       fontFamily: {
-        display: ['"Space Grotesk"', 'system-ui', 'sans-serif'],
-        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        editorial: ['"Bebas Neue"', 'sans-serif'],
+        display: ['"Bebas Neue"', '"Jost"', '"Noto Sans Devanagari"', 'sans-serif'],
+        sans: ['"Jost"', '"Noto Sans Devanagari"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'monospace']
-      },
-      boxShadow: {
-        'glow-purple': '0 0 28px -6px rgba(139, 92, 246, 0.45)',
-        'glow-lime': '0 0 24px -6px rgba(184, 255, 46, 0.4)'
-      },
-      animation: {
-        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        float: 'float 4s ease-in-out infinite'
-      },
-      keyframes: {
-        float: {
-          '0%, 100%': { transform: 'translateY(0px)' },
-          '50%': { transform: 'translateY(-4px)' }
-        }
       }
     }
   },

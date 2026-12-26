@@ -17,7 +17,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -44,28 +43,16 @@ export function AgentView({
   isUploadingPdf = false,
   isExecuting = false,
   isRecording = false,
-  isTranscribing = false,
   isSpeaking = false,
   recordingSeconds = 0,
   micDenied = false,
   isRunningVoiceCommand = false,
   voiceCommandResult = null,
-  voiceLanguage = 'unknown',
-  onVoiceLanguageChange,
-  voiceMode = 'transcribe',
-  onVoiceModeChange,
-  voiceSpeaker = 'shubh',
-  onVoiceSpeakerChange,
-  selectedModel = 'sarvam-105b',
-  onSelectedModelChange,
-  availableChatModels = [],
-  availableSpeakers = [],
   sarvamConfigured = false,
   onSendPrompt,
   onUploadPdf,
   onApprovePlan,
   onRejectPlan,
-  onStartRecording,
   onStopRecording,
   onStartVoiceCommandRecording,
   onRunVoiceCommandText,
@@ -73,15 +60,23 @@ export function AgentView({
   onReplayVoiceAudio,
   onSpeakText,
   onStopSpeaking,
+  onSpeakDailyBrief,
   onApproveArtifactEmail,
   onTranslateArtifact
 }) {
-  const [input, setInput] = useState('');
-  const [voiceFallbackText, setVoiceFallbackText] = useState('');
+  const [unifiedInput, setUnifiedInput] = useState('');
   const [voiceContextTaskId, setVoiceContextTaskId] = useState('');
   const [pttHolding, setPttHolding] = useState(false);
-  const voiceFallbackInputRef = useRef(null);
+  const unifiedInputRef = useRef(null);
+
   const [selectedArtifact, setSelectedArtifact] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+  const [translating, setTranslating] = useState(false);
+  const [translateTarget, setTranslateTarget] = useState('hi-IN');
+
+  const [selectedIndices, setSelectedIndices] = useState([]);
+  const [isEditingPlan, setIsEditingPlan] = useState(false);
+  const [draftPlan, setDraftPlan] = useState(null);
 
   useEffect(() => {
     if (!pttHolding) return;
@@ -99,15 +94,9 @@ export function AgentView({
 
   useEffect(() => {
     if (micDenied) {
-      voiceFallbackInputRef.current?.focus();
+      unifiedInputRef.current?.focus();
     }
   }, [micDenied]);
-  const [copiedId, setCopiedId] = useState(null);
-  const [translateTarget, setTranslateTarget] = useState('hi-IN');
-  const [translating, setTranslating] = useState(false);
-  const [selectedIndices, setSelectedIndices] = useState([]);
-  const [isEditingPlan, setIsEditingPlan] = useState(false);
-  const [draftPlan, setDraftPlan] = useState(null);
 
   useEffect(() => {
     if (activePlan?.proposed_actions) {
@@ -121,73 +110,10 @@ export function AgentView({
     }
   }, [activePlan]);
 
-  const updateActionField = (idx, field, value) => {
-    setDraftPlan((prev) => {
-      if (!prev) return prev;
-      const nextActions = prev.proposed_actions.map((act, i) =>
-        i === idx ? { ...act, [field]: value } : act
-      );
-      return { ...prev, proposed_actions: nextActions };
-    });
-  };
-
-  const updateActionParam = (idx, paramKey, value) => {
-    setDraftPlan((prev) => {
-      if (!prev) return prev;
-      const nextActions = prev.proposed_actions.map((act, i) => {
-        if (i !== idx) return act;
-        const nextParams = { ...(act.params || {}), [paramKey]: value };
-        return {
-          ...act,
-          description: paramKey === 'title' ? value : act.description,
-          params: nextParams
-        };
-      });
-      return { ...prev, proposed_actions: nextActions };
-    });
-  };
-
-  const updateSubtask = (actIdx, subIdx, field, value) => {
-    setDraftPlan((prev) => {
-      if (!prev) return prev;
-      const nextActions = prev.proposed_actions.map((act, i) => {
-        if (i !== actIdx) return act;
-        const subs = Array.isArray(act.params?.subtasks) ? [...act.params.subtasks] : [];
-        const current = typeof subs[subIdx] === 'string'
-          ? { title: subs[subIdx], estimated_minutes: 15 }
-          : { ...(subs[subIdx] || { title: '', estimated_minutes: 15 }) };
-        current[field] = value;
-        subs[subIdx] = current;
-        return { ...act, params: { ...(act.params || {}), subtasks: subs } };
-      });
-      return { ...prev, proposed_actions: nextActions };
-    });
-  };
-
-  const addSubtask = (actIdx) => {
-    setDraftPlan((prev) => {
-      if (!prev) return prev;
-      const nextActions = prev.proposed_actions.map((act, i) => {
-        if (i !== actIdx) return act;
-        const subs = Array.isArray(act.params?.subtasks) ? [...act.params.subtasks] : [];
-        subs.push({ title: 'Next small step', estimated_minutes: 10 });
-        return { ...act, params: { ...(act.params || {}), subtasks: subs } };
-      });
-      return { ...prev, proposed_actions: nextActions };
-    });
-  };
-
-  const removeSubtask = (actIdx, subIdx) => {
-    setDraftPlan((prev) => {
-      if (!prev) return prev;
-      const nextActions = prev.proposed_actions.map((act, i) => {
-        if (i !== actIdx) return act;
-        const subs = (act.params?.subtasks || []).filter((_, sIdx) => sIdx !== subIdx);
-        return { ...act, params: { ...(act.params || {}), subtasks: subs } };
-      });
-      return { ...prev, proposed_actions: nextActions };
-    });
-  };
+  const activeArtifact =
+    (selectedArtifact && artifacts.find((a) => a.id === selectedArtifact.id)) ||
+    artifacts[0] ||
+    null;
 
   const toggleActionIndex = (idx) => {
     setSelectedIndices((prev) =>
@@ -195,23 +121,92 @@ export function AgentView({
     );
   };
 
-  const handleSubmit = (e) => {
+  const updateActionField = (idx, field, val) => {
+    setDraftPlan((prev) => {
+      if (!prev) return prev;
+      const nextActions = [...prev.proposed_actions];
+      nextActions[idx] = { ...nextActions[idx], [field]: val };
+      return { ...prev, proposed_actions: nextActions };
+    });
+  };
+
+  const updateActionParam = (idx, paramKey, val) => {
+    setDraftPlan((prev) => {
+      if (!prev) return prev;
+      const nextActions = [...prev.proposed_actions];
+      nextActions[idx] = {
+        ...nextActions[idx],
+        params: { ...(nextActions[idx].params || {}), [paramKey]: val }
+      };
+      return { ...prev, proposed_actions: nextActions };
+    });
+  };
+
+  const updateSubtask = (idx, subIdx, field, val) => {
+    setDraftPlan((prev) => {
+      if (!prev) return prev;
+      const nextActions = [...prev.proposed_actions];
+      const existingSubs = [...(nextActions[idx].params?.subtasks || [])];
+      existingSubs[subIdx] = { ...existingSubs[subIdx], [field]: val };
+      nextActions[idx] = {
+        ...nextActions[idx],
+        params: { ...(nextActions[idx].params || {}), subtasks: existingSubs }
+      };
+      return { ...prev, proposed_actions: nextActions };
+    });
+  };
+
+  const addSubtask = (idx) => {
+    setDraftPlan((prev) => {
+      if (!prev) return prev;
+      const nextActions = [...prev.proposed_actions];
+      const existingSubs = [...(nextActions[idx].params?.subtasks || [])];
+      existingSubs.push({ title: 'Next step', estimated_minutes: 15 });
+      nextActions[idx] = {
+        ...nextActions[idx],
+        params: { ...(nextActions[idx].params || {}), subtasks: existingSubs }
+      };
+      return { ...prev, proposed_actions: nextActions };
+    });
+  };
+
+  const removeSubtask = (idx, subIdx) => {
+    setDraftPlan((prev) => {
+      if (!prev) return prev;
+      const nextActions = [...prev.proposed_actions];
+      const existingSubs = [...(nextActions[idx].params?.subtasks || [])];
+      existingSubs.splice(subIdx, 1);
+      nextActions[idx] = {
+        ...nextActions[idx],
+        params: { ...(nextActions[idx].params || {}), subtasks: existingSubs }
+      };
+      return { ...prev, proposed_actions: nextActions };
+    });
+  };
+
+  const handlePlanSubmit = (e) => {
     e.preventDefault();
-    const text = input.trim();
-    if (!text || isPlanning) return;
-    onSendPrompt(text);
-    setInput('');
+    const trimmed = unifiedInput.trim();
+    if (!trimmed || isPlanning || isRunningVoiceCommand) return;
+    onSendPrompt(trimmed);
+    setUnifiedInput('');
+  };
+
+  const handleRunUnifiedAsCommand = () => {
+    const trimmed = unifiedInput.trim();
+    if (!trimmed || isRunningVoiceCommand || isPlanning) return;
+    onRunVoiceCommandText?.(trimmed, {
+      contextTaskId: voiceContextTaskId || null
+    });
   };
 
   const handleCopy = async (artifact) => {
     try {
-      await navigator.clipboard.writeText(
-        artifact.content_markdown || JSON.stringify(artifact.content_json, null, 2)
-      );
+      await navigator.clipboard.writeText(artifact.content_markdown || '');
       setCopiedId(artifact.id);
-      setTimeout(() => setCopiedId(null), 1500);
+      setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      // ignore clipboard restrictions
+      // Clipboard blocked
     }
   };
 
@@ -221,409 +216,214 @@ export function AgentView({
     return FileText;
   };
 
-  const activeArtifact =
-    selectedArtifact || (artifacts.length > 0 ? artifacts[0] : null);
+  const pendingTasks = tasks.filter((t) => t.status !== 'done');
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {/* Clean Editorial Header (settings moved to Settings tab) */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
-            <Bot className="h-6 w-6 text-lime-neon" />
-            AI Execution Agent
+          <h1 className="font-editorial text-4xl sm:text-5xl tracking-[0.02em] uppercase text-[#F5EFE6]">
+            AI Agent
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400">
-            Powered by Sarvam 105B reasoning, Saaras v4 voice input & Bulbul v3
-            voice updates.
+          <p className="text-xs sm:text-sm text-[#B6ACA0]">
+            Review proposed tasks, micro-steps, schedules, and drafts — nothing
+            saves until you approve.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedModel}
-            onChange={(e) => onSelectedModelChange?.(e.target.value)}
-            aria-label="Sarvam reasoning model"
-            className="rounded-xl bg-panel border border-purple-electric/35 px-3 py-1.5 text-xs text-purple-glow font-medium focus:outline-none"
-          >
-            {(availableChatModels.length > 0
-              ? availableChatModels
-              : [
-                  { id: 'sarvam-105b', label: 'Sarvam 105B' },
-                  { id: 'glm5.3-flash', label: 'GLM 5.3 Flash' },
-                  { id: 'gemma4', label: 'Gemma 4 31B' }
-                ]
-            ).map((m) => (
-              <option key={m.id} value={m.id}>
-                Model: {m.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={voiceLanguage}
-            onChange={(e) => onVoiceLanguageChange?.(e.target.value)}
-            aria-label="Voice language"
-            className="rounded-xl bg-panel border border-white/15 px-3 py-1.5 text-xs text-slate-200 focus:outline-none"
-          >
-            <option value="unknown">Voice: Auto-Detect</option>
-            <option value="en-IN">Voice: English</option>
-            <option value="hi-IN">Voice: Hindi</option>
-            <option value="mr-IN">Voice: Marathi</option>
-            <option value="hinglish">Voice: Hinglish</option>
-          </select>
-
-          <select
-            value={voiceMode}
-            onChange={(e) => onVoiceModeChange?.(e.target.value)}
-            aria-label="Saaras STT mode"
-            className="rounded-xl bg-panel border border-white/15 px-3 py-1.5 text-xs text-slate-200 focus:outline-none"
-          >
-            <option value="transcribe">Mic: Transcribe</option>
-            <option value="translate">Mic: Translate → EN</option>
-            <option value="codemix">Mic: Code-Mix</option>
-          </select>
-
-          <select
-            value={voiceSpeaker}
-            onChange={(e) => onVoiceSpeakerChange?.(e.target.value)}
-            aria-label="Bulbul voice speaker"
-            className="rounded-xl bg-panel border border-white/15 px-3 py-1.5 text-xs text-slate-200 capitalize focus:outline-none"
-          >
-            {(availableSpeakers.length > 0
-              ? availableSpeakers
-              : ['shubh', 'priya', 'ritu', 'rahul', 'kavya', 'dev']
-            ).map((sp) => (
-              <option key={sp} value={sp}>
-                Speaker: {sp}
-              </option>
-            ))}
-          </select>
-
+          {onSpeakDailyBrief && (
+            <button
+              type="button"
+              disabled={isSpeaking}
+              onClick={onSpeakDailyBrief}
+              className="pn-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs disabled:opacity-45"
+            >
+              <Volume2 className="h-3.5 w-3.5 text-[#D9822B]" />
+              <span>{isSpeaking ? 'Speaking...' : 'Hear Daily Brief'}</span>
+            </button>
+          )}
           {isSpeaking && (
             <button
               type="button"
               onClick={onStopSpeaking}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-cyber/20 border border-blue-cyber/40 px-3 py-1.5 text-xs font-semibold text-blue-cyber"
+              className="pn-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs border-[#D9822B]/50"
             >
-              <Square className="h-3 w-3 fill-current" />
-              Stop Voice
+              <Square className="h-3 w-3 fill-current text-[#D9822B]" />
+              <span>Stop Voice</span>
             </button>
           )}
-
           {!sarvamConfigured && (
-            <div className="inline-flex items-center gap-2 rounded-xl bg-pink-pulse/10 border border-pink-pulse/30 px-3 py-2 text-xs text-pink-pulse">
-              <ShieldAlert className="h-4 w-4 shrink-0" />
-              <span>Set SARVAM_API_KEY in .env for live Sarvam AI calls</span>
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-sm bg-[#3A1611] border border-[#E8846B]/45 px-3 py-2 text-xs text-[#F5CFC6]">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span>Set SARVAM_API_KEY in .env</span>
+            </span>
           )}
         </div>
       </div>
 
-      {/* Phase 3: Push-to-Talk Voice Commands + Text Fallback */}
-      <div className="card-surface p-4 sm:p-5 space-y-3 border border-purple-electric/30">
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={isRunningVoiceCommand}
-              onPointerDown={() => {
-                if (isRecording || isRunningVoiceCommand) return;
-                setPttHolding(true);
-                onStartVoiceCommandRecording?.(voiceContextTaskId || null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-                  e.preventDefault();
-                  if (isRecording) {
-                    setPttHolding(false);
-                    onStopRecording?.();
-                  } else {
-                    onStartVoiceCommandRecording?.(voiceContextTaskId || null);
-                  }
-                }
-              }}
-              className={`select-none inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition border ${
-                isRecording
-                  ? 'bg-pink-pulse text-white border-pink-pulse shadow-glow-lime animate-pulse'
-                  : 'bg-purple-electric/25 hover:bg-purple-electric/40 text-white border-purple-electric/50'
-              } disabled:opacity-50`}
-              title="Hold to speak a command in English, Hindi, or Marathi — release to run"
+      {/* Voice Command Live Transcript / Clarification / Error Banner */}
+      {(micDenied || isRunningVoiceCommand || voiceCommandResult) && (
+        <div className="pn-surface p-4 space-y-2.5">
+          {micDenied && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-xs text-[#F5CFC6] bg-[#3A1611] border border-[#E8846B]/50 px-3 py-2 rounded-sm"
             >
-              {isRecording ? (
-                <>
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>Listening ({recordingSeconds}s) • Release to Send</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-4 w-4 text-lime-neon" />
-                  <span>Hold to Talk (Voice Command)</span>
-                </>
-              )}
-            </button>
+              <MicOff className="h-4 w-4 shrink-0 text-[#E8846B]" />
+              <span>
+                Microphone permission denied — allow mic access or type in the
+                input bar below.
+              </span>
+            </div>
+          )}
 
-            {isRecording && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPttHolding(false);
-                  onStopRecording?.();
-                }}
-                className="rounded-xl bg-panel border border-pink-pulse/40 px-3 py-2 text-[11px] font-semibold text-pink-pulse"
-              >
-                Stop &amp; Run
-              </button>
-            )}
+          {isRunningVoiceCommand && (
+            <p className="font-mono text-xs text-[#D9822B]">
+              Processing via Sarvam Saaras + 105B + Bulbul...
+            </p>
+          )}
 
-            <select
-              value={voiceContextTaskId}
-              onChange={(e) => setVoiceContextTaskId(e.target.value)}
-              aria-label="Target task for this task voice commands"
-              className="rounded-xl bg-void border border-white/15 px-3 py-2 text-xs text-slate-200 max-w-[220px] focus:outline-none"
-            >
-              <option value="">Target Task: Auto (Ask if unclear)</option>
-              {tasks
-                .filter((t) => t.status !== 'done')
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!voiceFallbackText.trim() || isRunningVoiceCommand) return;
-              onRunVoiceCommandText?.(voiceFallbackText, {
-                contextTaskId: voiceContextTaskId || null
-              });
-            }}
-            className="flex-1 flex items-center gap-2"
-          >
-            <input
-              ref={voiceFallbackInputRef}
-              type="text"
-              value={voiceFallbackText}
-              onChange={(e) => setVoiceFallbackText(e.target.value)}
-              placeholder='Text fallback: e.g. "Move this task to tomorrow" or "I have only two hours"'
-              className="flex-1 rounded-xl bg-void border border-white/15 focus:border-lime-neon focus:outline-none px-3.5 py-2 text-xs text-white placeholder:text-slate-500"
-            />
-            <button
-              type="submit"
-              disabled={isRunningVoiceCommand || !voiceFallbackText.trim()}
-              className="shrink-0 rounded-xl bg-lime-neon hover:brightness-110 text-void font-bold text-xs px-3.5 py-2 transition disabled:opacity-40"
-            >
-              {isRunningVoiceCommand ? 'Running...' : 'Run Command'}
-            </button>
-          </form>
-        </div>
-
-        {/* Sample Voice Command Chips */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[10px] uppercase text-slate-400 mr-1">
-            Try:
-          </span>
-          {SAMPLE_VOICE_COMMANDS.map((cmd) => (
-            <button
-              key={cmd}
-              type="button"
-              disabled={isRunningVoiceCommand}
-              onClick={() => {
-                setVoiceFallbackText(cmd);
-                onRunVoiceCommandText?.(cmd, {
-                  contextTaskId: voiceContextTaskId || null
-                });
-              }}
-              className="rounded-lg bg-panel hover:bg-white/10 border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 transition disabled:opacity-40"
-            >
-              {cmd}
-            </button>
-          ))}
-        </div>
-
-        {/* Mic Permission Denied Alert */}
-        {micDenied && (
-          <div className="rounded-xl bg-pink-pulse/15 border border-pink-pulse/40 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-pink-pulse">
-            <MicOff className="h-4 w-4 shrink-0" />
-            <span>
-              Microphone permission denied — allow mic access in browser settings or type your command in the text fallback box above.
-            </span>
-          </div>
-        )}
-
-        {/* Voice Command Transcript + Spoken Reply + Clarification / Confirmation */}
-        {isRunningVoiceCommand && (
-          <div className="rounded-xl bg-void/70 border border-blue-cyber/30 px-3.5 py-2.5 text-xs font-mono text-blue-cyber">
-            Processing via Sarvam Saaras + Sarvam 105B + Bulbul...
-          </div>
-        )}
-
-        {voiceCommandResult && !isRunningVoiceCommand && (
-          <div className="rounded-xl bg-void/80 border border-white/15 p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-purple-electric/20 text-purple-glow border border-purple-electric/30 uppercase">
-                  {voiceCommandResult.input_mode === 'audio' ? 'Saaras Voice' : 'Text Fallback'}
-                </span>
-                {voiceCommandResult.language_code && (
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-blue-cyber/15 text-blue-cyber border border-blue-cyber/30">
-                    {voiceCommandResult.language_code}
+          {voiceCommandResult && !isRunningVoiceCommand && (
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded-sm bg-[#231F1B] text-[#DFD7CA] border border-[#F5EFE6]/15 uppercase">
+                    {voiceCommandResult.input_mode === 'audio' ? 'Voice' : 'Command'}
                   </span>
-                )}
-                {voiceCommandResult.intent && (
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300">
-                    {voiceCommandResult.intent}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {voiceCommandResult.audioBase64 && (
+                  {voiceCommandResult.language_code && (
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded-sm bg-[#1A1714] text-[#D9822B] border border-[#D9822B]/35">
+                      {voiceCommandResult.language_code}
+                    </span>
+                  )}
+                  {voiceCommandResult.intent && (
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded-sm bg-[#1A1714] text-[#B6ACA0]">
+                      {voiceCommandResult.intent}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {voiceCommandResult.audioBase64 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReplayVoiceAudio?.(
+                          voiceCommandResult.audioBase64,
+                          voiceCommandResult.mimeType || 'audio/wav'
+                        )
+                      }
+                      className="pn-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-[11px]"
+                    >
+                      <Volume2 className="h-3 w-3 text-[#D9822B]" />
+                      <span>Replay</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      onReplayVoiceAudio?.(
-                        voiceCommandResult.audioBase64,
-                        voiceCommandResult.mimeType || 'audio/wav'
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-lime-neon/15 border border-lime-neon/40 px-2.5 py-1 text-[11px] font-semibold text-lime-neon"
+                    onClick={onClearVoiceCommand}
+                    aria-label="Dismiss voice result"
+                    className="text-[#877D71] hover:text-[#F5EFE6] p-1"
                   >
-                    <Volume2 className="h-3.5 w-3.5" />
-                    Replay Voice
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onClearVoiceCommand}
-                  className="text-slate-400 hover:text-white p-1"
-                  title="Dismiss voice command card"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                </div>
               </div>
-            </div>
 
-            {voiceCommandResult.transcript && (
-              <div className="text-xs text-slate-200">
-                <span className="font-mono text-[10px] uppercase text-slate-400 mr-1.5">
-                  Transcript:
-                </span>
-                <span className="font-semibold text-white">
+              {voiceCommandResult.transcript && (
+                <p className="text-[#F5EFE6]">
+                  <span className="font-mono text-[10px] uppercase text-[#877D71] mr-1.5">
+                    Transcript:
+                  </span>
                   &ldquo;{voiceCommandResult.transcript}&rdquo;
-                </span>
-              </div>
-            )}
+                </p>
+              )}
 
-            {voiceCommandResult.status === 'silence' && (
-              <div className="flex items-center gap-2 text-xs text-amber-300">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{voiceCommandResult.spoken_reply}</span>
-              </div>
-            )}
+              {voiceCommandResult.status === 'silence' && (
+                <p className="flex items-center gap-2 text-[#E8846B]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{voiceCommandResult.spoken_reply}</span>
+                </p>
+              )}
 
-            {voiceCommandResult.status === 'error' && (
-              <div className="flex items-center gap-2 text-xs text-pink-pulse">
-                <ShieldAlert className="h-4 w-4 shrink-0" />
-                <span>{voiceCommandResult.error || 'Voice command failed. Try again or use text fallback.'}</span>
-              </div>
-            )}
+              {voiceCommandResult.status === 'error' && (
+                <p role="alert" className="text-[#E8846B]">
+                  {voiceCommandResult.error}
+                </p>
+              )}
 
-            {voiceCommandResult.spoken_reply && voiceCommandResult.status !== 'silence' && (
-              <p className="text-xs text-slate-200 bg-panel/80 border border-white/10 rounded-lg px-3 py-2">
-                {voiceCommandResult.spoken_reply}
-              </p>
-            )}
-
-            {voiceCommandResult.tts_warning && (
-              <p className="font-mono text-[11px] text-amber-300">
-                Audio note: {voiceCommandResult.tts_warning}
-              </p>
-            )}
-
-            {voiceCommandResult.recommended_task && (
-              <div className="rounded-lg bg-lime-neon/10 border border-lime-neon/35 px-3 py-2 text-xs text-slate-100">
-                <span className="font-mono text-[10px] uppercase text-lime-neon block">
-                  Recommended Next • {voiceCommandResult.recommended_task.priority}
-                </span>
-                <p className="font-semibold">{voiceCommandResult.recommended_task.title}</p>
-                {voiceCommandResult.two_minute_action && (
-                  <p className="text-slate-300 mt-0.5">
-                    2-Min Start: {voiceCommandResult.two_minute_action}
+              {voiceCommandResult.spoken_reply &&
+                voiceCommandResult.status !== 'silence' && (
+                  <p className="pn-panel px-3 py-2 text-[#DFD7CA]">
+                    {voiceCommandResult.spoken_reply}
                   </p>
                 )}
-              </div>
-            )}
 
-            {Array.isArray(voiceCommandResult.pending_tasks) &&
-              voiceCommandResult.pending_tasks.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {voiceCommandResult.pending_tasks.map((pt) => (
-                    <div
-                      key={pt.id}
-                      className="rounded-lg bg-panel border border-white/10 px-3 py-2 text-xs"
-                    >
-                      <p className="font-semibold text-white truncate">{pt.title}</p>
-                      <p className="font-mono text-[10px] text-slate-400">
-                        {pt.priority} • {pt.due_display} • ~{pt.estimated_minutes}m
-                      </p>
+              {voiceCommandResult.needs_clarification &&
+                Array.isArray(voiceCommandResult.candidate_tasks) && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="font-mono text-[10px] uppercase text-[#D9822B]">
+                      Which task? Click to select:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {voiceCommandResult.candidate_tasks.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() =>
+                            onRunVoiceCommandText?.(voiceCommandResult.transcript, {
+                              clarifyTaskId: cand.id
+                            })
+                          }
+                          className="pn-btn-secondary px-3 py-1.5 text-xs"
+                        >
+                          {cand.title}
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
-
-            {voiceCommandResult.needs_clarification &&
-              Array.isArray(voiceCommandResult.candidate_tasks) && (
-                <div className="space-y-1.5 pt-1">
-                  <p className="font-mono text-[10px] uppercase text-pink-pulse">
-                    Clarify which task — click to continue:
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {voiceCommandResult.candidate_tasks.map((cand) => (
-                      <button
-                        key={cand.id}
-                        type="button"
-                        onClick={() =>
-                          onRunVoiceCommandText?.(voiceCommandResult.transcript, {
-                            clarifyTaskId: cand.id
-                          })
-                        }
-                        className="rounded-lg bg-pink-pulse/15 hover:bg-pink-pulse/30 border border-pink-pulse/40 px-3 py-1.5 text-xs font-semibold text-white transition"
-                      >
-                        {cand.title}
-                      </button>
-                    ))}
                   </div>
+                )}
+
+              {voiceCommandResult.recommended_task && (
+                <div className="pn-panel border-[#D9822B]/40 p-2.5">
+                  <span className="font-mono text-[10px] uppercase text-[#D9822B]">
+                    Next • {voiceCommandResult.recommended_task.priority}
+                  </span>
+                  <p className="font-semibold text-[#F5EFE6]">
+                    {voiceCommandResult.recommended_task.title}
+                  </p>
+                  {voiceCommandResult.two_minute_action && (
+                    <p className="text-[#B6ACA0] mt-0.5">
+                      2-Min Move: {voiceCommandResult.two_minute_action}
+                    </p>
+                  )}
                 </div>
               )}
 
-            {voiceCommandResult.requires_confirmation &&
-              voiceCommandResult.status === 'pending_confirmation' && (
-                <div className="rounded-lg bg-lime-neon/10 border border-lime-neon/40 px-3 py-2 text-xs text-lime-neon font-medium">
-                  No tasks were modified yet — review and approve the Action Plan below to confirm this change.
-                </div>
-              )}
-          </div>
-        )}
-      </div>
+              {voiceCommandResult.requires_confirmation &&
+                voiceCommandResult.status === 'pending_confirmation' && (
+                  <p className="text-xs text-[#D9822B] font-medium">
+                    Confirm the pending action plan below before saving changes.
+                  </p>
+                )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Left/Main Column: Conversation + Approval Plan + Input */}
-        <div className="xl:col-span-7 flex flex-col card-surface overflow-hidden min-h-[540px]">
-          {/* Messages Feed */}
+        {/* Left: Conversation + Pending Plan + Single Merged Composer */}
+        <div className="xl:col-span-7 flex flex-col pn-surface overflow-hidden min-h-[540px]">
           <div className="flex-1 p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[480px]">
-            {messages.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 p-6 text-center my-8">
-                <Sparkles className="h-7 w-7 text-purple-glow mx-auto mb-2.5" />
-                <p className="font-display text-base font-bold text-white">
-                  What are we knocking out today?
+            {messages.length === 0 && !activePlan ? (
+              <div className="border border-[#F5EFE6]/12 rounded-sm p-6 text-center my-6">
+                <Bot className="h-6 w-6 text-[#D9822B] mx-auto mb-2" />
+                <p className="font-sans text-sm font-semibold text-[#F5EFE6]">
+                  Describe what you need done or upload a PDF
                 </p>
-                <p className="mt-1 text-xs text-slate-400 max-w-md mx-auto">
-                  Type or speak a messy brain dump. I&apos;ll extract tasks,
-                  set priorities, propose tools (notes, slides, emails), and wait
-                  for your green light before executing.
+                <p className="mt-1 text-xs text-[#B6ACA0] max-w-md mx-auto">
+                  The agent breaks down tasks, schedules time blocks, drafts
+                  notes or outlines, and waits for your approval before saving.
                 </p>
               </div>
             ) : (
@@ -635,23 +435,23 @@ export function AgentView({
                   }`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    className={`max-w-[88%] rounded-sm px-4 py-3 text-sm leading-relaxed border ${
                       msg.role === 'user'
-                        ? 'bg-purple-electric/25 border border-purple-electric/40 text-white'
-                        : 'bg-panel border border-white/10 text-slate-200'
+                        ? 'bg-[#231F1B] border-[#D9822B]/35 text-[#F5EFE6]'
+                        : 'bg-[#1A1714] border-[#F5EFE6]/12 text-[#DFD7CA]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3 mb-1">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                        {msg.role === 'user' ? 'You' : 'ProcrastiNATION Agent'}
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#877D71]">
+                        {msg.role === 'user' ? 'You' : 'ProcrastiNATION'}
                       </span>
                       {msg.role !== 'user' && (
                         <button
                           type="button"
                           onClick={() => onSpeakText(msg.content)}
                           disabled={isSpeaking}
-                          className="text-slate-400 hover:text-lime-neon transition disabled:opacity-40"
-                          title="Read aloud with Sarvam Bulbul"
+                          aria-label="Read message aloud"
+                          className="text-[#877D71] hover:text-[#D9822B] transition disabled:opacity-40"
                         >
                           <Volume2 className="h-3.5 w-3.5" />
                         </button>
@@ -665,10 +465,10 @@ export function AgentView({
 
             {/* Pending Plan Approval Card */}
             {activePlan && activePlan.status === 'pending_approval' && draftPlan && (
-              <div className="rounded-2xl bg-elevated/90 border border-lime-neon/40 p-4 sm:p-5 space-y-4 shadow-glow-lime">
+              <div className="rounded-sm bg-[#1A1714] border border-[#D9822B]/65 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-lime-neon">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#D9822B]">
                       ACTION PLAN • AWAITING APPROVAL
                     </span>
                     {isEditingPlan ? (
@@ -678,15 +478,15 @@ export function AgentView({
                         onChange={(e) =>
                           setDraftPlan((p) => ({ ...p, summary: e.target.value }))
                         }
-                        className="mt-1 w-full rounded-lg bg-void border border-white/20 px-3 py-1.5 text-sm font-bold text-white focus:border-lime-neon focus:outline-none"
+                        className="pn-input mt-1 w-full px-3 py-1.5 text-sm font-semibold"
                       />
                     ) : (
-                      <h3 className="font-display text-base font-bold text-white mt-0.5">
+                      <h2 className="font-sans text-base font-semibold text-[#F5EFE6] mt-0.5">
                         {draftPlan.summary}
-                      </h3>
+                      </h2>
                     )}
                     {activePlan.calibration_note && (
-                      <p className="mt-1 font-mono text-[11px] text-blue-cyber">
+                      <p className="mt-1 font-mono text-[11px] text-[#B6ACA0]">
                         Calibrated: {activePlan.calibration_note}
                       </p>
                     )}
@@ -694,41 +494,37 @@ export function AgentView({
                   <button
                     type="button"
                     onClick={() => setIsEditingPlan((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-panel hover:bg-white/10 border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition"
+                    className="pn-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px]"
                   >
-                    <Pencil className="h-3 w-3 text-blue-cyber" />
+                    <Pencil className="h-3 w-3 text-[#D9822B]" />
                     <span>{isEditingPlan ? 'Done Editing' : 'Edit Plan'}</span>
                   </button>
                 </div>
 
-                {/* Proposed Schedule */}
                 {draftPlan.suggested_schedule?.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-mono uppercase text-slate-400">
+                    <p className="text-[11px] font-mono uppercase text-[#877D71]">
                       Suggested Schedule
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {draftPlan.suggested_schedule.map((slot, i) => (
                         <div
                           key={i}
-                          className="rounded-lg bg-void/70 border border-white/10 px-3 py-2 text-xs"
+                          className="rounded-sm bg-[#0B0A09] border border-[#F5EFE6]/12 px-3 py-2 text-xs"
                         >
-                          <span className="font-mono text-blue-cyber">
+                          <span className="font-mono text-[#D9822B]">
                             {slot.time_block}
                           </span>
-                          <p className="text-slate-200 font-medium mt-0.5">
-                            {slot.focus}
-                          </p>
+                          <p className="text-[#F5EFE6] mt-0.5">{slot.focus}</p>
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                {/* Proposed Tool Actions */}
                 <div className="space-y-2">
-                  <p className="text-[11px] font-mono uppercase text-slate-400">
-                    Proposed Tool Executions ({selectedIndices.length}/
+                  <p className="text-[11px] font-mono uppercase text-[#877D71]">
+                    Proposed Actions ({selectedIndices.length}/
                     {draftPlan.proposed_actions?.length || 0} selected)
                   </p>
                   {draftPlan.proposed_actions?.map((action, idx) => {
@@ -739,8 +535,10 @@ export function AgentView({
                     return (
                       <div
                         key={idx}
-                        className={`rounded-xl bg-void/80 border p-3 transition ${
-                          checked ? 'border-purple-electric/40' : 'border-white/10 opacity-60'
+                        className={`rounded-sm bg-[#0B0A09] border p-3 transition ${
+                          checked
+                            ? 'border-[#D9822B]/40'
+                            : 'border-[#F5EFE6]/10 opacity-60'
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -748,75 +546,78 @@ export function AgentView({
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleActionIndex(idx)}
-                            className="mt-1 h-4 w-4 accent-lime-neon rounded cursor-pointer"
+                            className="mt-1 h-4 w-4 accent-[#D9822B] cursor-pointer"
                           />
                           <div className="min-w-0 flex-1 space-y-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-purple-electric/20 text-purple-glow border border-purple-electric/30">
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-[#231F1B] text-[#DFD7CA] border border-[#F5EFE6]/15">
                                 {action.tool}
                               </span>
                               {action.requiresExplicitApproval && (
-                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-pink-pulse/15 text-pink-pulse border border-pink-pulse/30">
-                                  NEEDS APPROVAL
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-[#3A1611] text-[#F5CFC6] border border-[#E8846B]/45">
+                                  CONFIRM REQUIRED
                                 </span>
                               )}
                               {!isEditingPlan && action.params?.priority && (
                                 <PriorityBadge priority={action.params.priority} />
                               )}
                               {!isEditingPlan && action.params?.estimated_minutes && (
-                                <span className="font-mono text-[10px] text-slate-400">
+                                <span className="font-mono text-[10px] text-[#B6ACA0]">
                                   ~{action.params.estimated_minutes}m
                                 </span>
                               )}
-                              {!isEditingPlan && action.params?.deadline !== undefined && (() => {
-                                const isOverdue =
-                                  action.params.deadline_is_overdue ||
-                                  (action.params.due_at &&
-                                    new Date(action.params.due_at).getTime() < Date.now());
-                                return (
-                                  <span
-                                    className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
-                                      action.params.deadline === 'not found'
-                                        ? 'bg-white/5 text-slate-400 border-white/15'
-                                        : isOverdue
-                                        ? 'bg-pink-pulse/25 text-pink-pulse border-pink-pulse/60 font-bold'
-                                        : action.params.deadline_needs_review
-                                        ? 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
-                                        : 'bg-blue-cyber/10 text-blue-cyber border-blue-cyber/30'
-                                    }`}
-                                  >
-                                    {action.params.deadline === 'not found'
-                                      ? 'Deadline: Not Found'
-                                      : `${isOverdue ? 'OVERDUE (Deadline Passed) • ' : ''}${
-                                          action.params.deadline_raw &&
-                                          action.params.deadline_type === 'relative'
-                                            ? `${
-                                                action.params.deadline_ambiguous
-                                                  ? 'Ambiguous Phrase'
-                                                  : 'Relative Phrase'
-                                              } "${action.params.deadline_raw}" → ${
-                                                action.params.deadline_display ||
-                                                `${action.params.deadline_weekday || ''} ${new Date(
-                                                  action.params.due_at
-                                                ).toLocaleString()}`
-                                              }`
-                                            : `Due: ${
-                                                action.params.deadline_display ||
-                                                new Date(
-                                                  action.params.due_at || action.params.deadline
-                                                ).toLocaleString()
-                                              }`
-                                        }`}
-                                  </span>
-                                );
-                              })()}
+                              {!isEditingPlan &&
+                                action.params?.deadline !== undefined &&
+                                (() => {
+                                  const isOverdue =
+                                    action.params.deadline_is_overdue ||
+                                    (action.params.due_at &&
+                                      new Date(action.params.due_at).getTime() <
+                                        Date.now());
+                                  return (
+                                    <span
+                                      className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
+                                        action.params.deadline === 'not found'
+                                          ? 'bg-[#1A1714] text-[#877D71] border-[#F5EFE6]/15'
+                                          : isOverdue
+                                          ? 'bg-[#3A1611] text-[#F5CFC6] border-[#E8846B]/60 font-bold'
+                                          : action.params.deadline_needs_review
+                                          ? 'bg-[#D9822B]/15 text-[#E5923C] border-[#D9822B]/45'
+                                          : 'bg-[#1A1714] text-[#DFD7CA] border-[#F5EFE6]/20'
+                                      }`}
+                                    >
+                                      {action.params.deadline === 'not found'
+                                        ? 'Deadline: Not Found'
+                                        : `${isOverdue ? 'OVERDUE • ' : ''}${
+                                            action.params.deadline_raw &&
+                                            action.params.deadline_type === 'relative'
+                                              ? `${
+                                                  action.params.deadline_ambiguous
+                                                    ? 'Ambiguous'
+                                                    : 'Relative'
+                                                } "${action.params.deadline_raw}" → ${
+                                                  action.params.deadline_display ||
+                                                  new Date(
+                                                    action.params.due_at
+                                                  ).toLocaleString()
+                                                }`
+                                              : `Due: ${
+                                                  action.params.deadline_display ||
+                                                  new Date(
+                                                    action.params.due_at ||
+                                                      action.params.deadline
+                                                  ).toLocaleString()
+                                                }`
+                                          }`}
+                                    </span>
+                                  );
+                                })()}
                               {!isEditingPlan && action.params?.source_text && (
                                 <span
-                                  title="Checks only whether the quoted text appears in the extracted PDF text — always verify dates and priorities."
-                                  className={`inline-flex items-center gap-1 font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                                  className={`inline-flex items-center gap-1 font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
                                     action.params.source_verified
-                                      ? 'bg-lime-neon/10 text-lime-neon border-lime-neon/35'
-                                      : 'bg-pink-pulse/15 text-pink-pulse border-pink-pulse/35'
+                                      ? 'bg-[#1C2418] text-[#B7CE9E] border-[#8FA876]/40'
+                                      : 'bg-[#3A1611] text-[#F5CFC6] border-[#E8846B]/45'
                                   }`}
                                 >
                                   <ShieldCheck className="h-3 w-3" />
@@ -841,7 +642,7 @@ export function AgentView({
                                       ? updateActionParam(idx, 'title', e.target.value)
                                       : updateActionField(idx, 'description', e.target.value)
                                   }
-                                  className="w-full rounded-lg bg-panel border border-white/15 px-2.5 py-1.5 text-xs text-white focus:border-lime-neon focus:outline-none"
+                                  className="pn-input w-full px-2.5 py-1.5 text-xs"
                                 />
 
                                 {action.tool === 'create_task' && (
@@ -851,7 +652,7 @@ export function AgentView({
                                       onChange={(e) =>
                                         updateActionParam(idx, 'priority', e.target.value)
                                       }
-                                      className="rounded-lg bg-panel border border-white/15 px-2 py-1 text-[11px] text-slate-200"
+                                      className="pn-input px-2 py-1 text-[11px]"
                                     >
                                       <option value="critical">Critical</option>
                                       <option value="high">High</option>
@@ -870,8 +671,7 @@ export function AgentView({
                                           Number(e.target.value) || 30
                                         )
                                       }
-                                      className="rounded-lg bg-panel border border-white/15 px-2 py-1 text-[11px] text-slate-200 font-mono"
-                                      title="Estimated minutes"
+                                      className="pn-input px-2 py-1 text-[11px] font-mono"
                                     />
                                     <input
                                       type="datetime-local"
@@ -882,98 +682,84 @@ export function AgentView({
                                               .slice(0, 16)
                                           : ''
                                       }
-                                      onChange={(e) =>
-                                        updateActionParam(
-                                          idx,
-                                          'due_at',
-                                          e.target.value
-                                            ? new Date(e.target.value).toISOString()
-                                            : null
-                                        )
-                                      }
-                                      className="rounded-lg bg-panel border border-white/15 px-2 py-1 text-[11px] text-slate-200"
+                                      onChange={(e) => {
+                                        const val = e.target.value
+                                          ? new Date(e.target.value).toISOString()
+                                          : null;
+                                        updateActionParam(idx, 'due_at', val);
+                                        updateActionParam(idx, 'deadline', val || 'not found');
+                                        updateActionParam(idx, 'deadline_raw', val || 'edited');
+                                        updateActionParam(idx, 'deadline_display', null);
+                                        updateActionParam(idx, 'deadline_is_overdue', false);
+                                      }}
+                                      className="pn-input px-2 py-1 text-[11px]"
                                     />
                                   </div>
                                 )}
 
-                                {(action.tool === 'create_task' ||
-                                  action.tool === 'break_into_subtasks') && (
-                                  <div className="space-y-1.5 pl-2 border-l border-white/10">
-                                    {subs.map((sub, sIdx) => {
-                                      const sTitle =
-                                        typeof sub === 'string' ? sub : sub.title || '';
-                                      const sMin =
-                                        typeof sub === 'object'
-                                          ? sub.estimated_minutes || 15
-                                          : 15;
-                                      return (
-                                        <div key={sIdx} className="flex items-center gap-1.5">
-                                          <input
-                                            type="text"
-                                            value={sTitle}
-                                            onChange={(e) =>
-                                              updateSubtask(idx, sIdx, 'title', e.target.value)
-                                            }
-                                            className="flex-1 rounded bg-panel border border-white/10 px-2 py-1 text-[11px] text-slate-200"
-                                          />
-                                          <input
-                                            type="number"
-                                            min={2}
-                                            max={240}
-                                            value={sMin}
-                                            onChange={(e) =>
-                                              updateSubtask(
-                                                idx,
-                                                sIdx,
-                                                'estimated_minutes',
-                                                Number(e.target.value) || 10
-                                              )
-                                            }
-                                            className="w-14 rounded bg-panel border border-white/10 px-1.5 py-1 text-[11px] font-mono text-slate-300"
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={() => removeSubtask(idx, sIdx)}
-                                            className="p-1 text-slate-400 hover:text-pink-pulse"
-                                          >
-                                            <Trash2 className="h-3 w-3" />
-                                          </button>
-                                        </div>
-                                      );
-                                    })}
+                                {subs.length > 0 && (
+                                  <div className="pl-2 border-l border-[#F5EFE6]/15 space-y-1.5">
+                                    {subs.map((s, sIdx) => (
+                                      <div key={sIdx} className="flex items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={s.title || ''}
+                                          onChange={(e) =>
+                                            updateSubtask(idx, sIdx, 'title', e.target.value)
+                                          }
+                                          className="pn-input flex-1 px-2 py-1 text-[11px]"
+                                        />
+                                        <input
+                                          type="number"
+                                          min={5}
+                                          max={180}
+                                          value={s.estimated_minutes || 15}
+                                          onChange={(e) =>
+                                            updateSubtask(
+                                              idx,
+                                              sIdx,
+                                              'estimated_minutes',
+                                              Number(e.target.value) || 15
+                                            )
+                                          }
+                                          className="pn-input w-14 px-1.5 py-1 text-[11px] font-mono"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => removeSubtask(idx, sIdx)}
+                                          className="text-[#877D71] hover:text-[#E8846B] p-1"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    ))}
                                     <button
                                       type="button"
                                       onClick={() => addSubtask(idx)}
-                                      className="inline-flex items-center gap-1 text-[11px] text-lime-neon hover:underline"
+                                      className="inline-flex items-center gap-1 text-[11px] text-[#D9822B] hover:underline"
                                     >
-                                      <Plus className="h-3 w-3" /> Add subtask
+                                      <Plus className="h-3 w-3" /> Add Subtask
                                     </button>
                                   </div>
                                 )}
                               </div>
                             ) : (
-                              <>
-                                <p className="text-xs font-semibold text-white">
-                                  {action.description || action.params?.title || action.tool}
+                              <div>
+                                <p className="text-xs font-medium text-[#F5EFE6]">
+                                  {action.description}
                                 </p>
-                                {action.params?.source_text && (
-                                  <p className="text-[11px] italic text-slate-400 border-l-2 border-purple-electric/40 pl-2">
-                                    &ldquo;{action.params.source_text}&rdquo;
-                                  </p>
-                                )}
+                                {action.params?.source_text &&
+                                  action.params.source_text !== 'not provided' && (
+                                    <p className="mt-1 font-mono text-[10px] text-[#877D71] truncate">
+                                      Source: &ldquo;{action.params.source_text}&rdquo;
+                                    </p>
+                                  )}
                                 {subs.length > 0 && (
-                                  <p className="text-[11px] text-slate-400">
-                                    Subtasks:{' '}
-                                    {subs
-                                      .map((s) =>
-                                        typeof s === 'string'
-                                          ? s
-                                          : `${s.title} (${s.estimated_minutes || 15}m)`
-                                      )
-                                      .join(' • ')}
+                                  <p className="mt-1 text-[11px] text-[#B6ACA0]">
+                                    Steps: {subs.map((s) => `${s.title} (${s.estimated_minutes}m)`).join(' • ')}
                                   </p>
                                 )}
-                              </>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -982,147 +768,198 @@ export function AgentView({
                   })}
                 </div>
 
-                {/* Approval Buttons */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
                     type="button"
                     disabled={isExecuting || selectedIndices.length === 0}
                     onClick={() =>
-                      onApprovePlan(activePlan.id, selectedIndices, draftPlan)
+                      onApprovePlan(
+                        activePlan.id,
+                        selectedIndices,
+                        isEditingPlan || draftPlan !== activePlan ? draftPlan : null
+                      )
                     }
-                    className="inline-flex items-center gap-2 rounded-xl bg-lime-neon hover:bg-lime-soft text-void font-display font-bold text-xs px-4 py-2.5 transition disabled:opacity-50"
+                    className="pn-btn-primary inline-flex items-center gap-2 text-xs px-4 py-2.5 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
                     <span>
-                      {isExecuting
-                        ? 'Executing tools...'
-                        : `Approve & Execute (${selectedIndices.length})`}
+                      {isExecuting ? 'Executing...' : 'Approve & Execute Selected'}
                     </span>
                   </button>
                   <button
                     type="button"
                     disabled={isExecuting}
                     onClick={() => onRejectPlan(activePlan.id)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-panel hover:bg-white/10 border border-white/15 text-slate-300 text-xs font-semibold px-3.5 py-2.5 transition"
+                    className="pn-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs text-[#B6ACA0] hover:text-[#E8846B]"
                   >
                     <X className="h-3.5 w-3.5" />
-                    <span>Dismiss</span>
+                    <span>Reject</span>
                   </button>
-                  <span className="text-[11px] text-slate-400">
-                    Or reply below to tweak this plan first.
-                  </span>
                 </div>
               </div>
             )}
 
-            {isPlanning && (
-              <div className="flex items-center gap-2.5 text-xs text-blue-cyber font-mono px-2">
-                <span className="h-2 w-2 rounded-full bg-blue-cyber animate-ping" />
-                Sarvam 105B is breaking down your tasks and drafting a plan...
-              </div>
-            )}
-
-            {isUploadingPdf && (
-              <div className="flex items-center gap-2.5 text-xs text-lime-neon font-mono px-2">
-                <span className="h-2 w-2 rounded-full bg-lime-neon animate-ping" />
-                Sarvam Vision is parsing your PDF and extracting verifiable tasks...
+            {(isPlanning || isUploadingPdf) && (
+              <div className="pn-panel px-4 py-3 text-xs text-[#D9822B] font-mono">
+                {isUploadingPdf
+                  ? 'Reading PDF with Sarvam Vision and validating dates...'
+                  : 'Planning tasks and actions with Sarvam AI...'}
               </div>
             )}
           </div>
 
-          {/* Bottom Composer + Voice + PDF Upload Controls */}
+          {/* ONE Merged Unified Input Bar (Plan + Voice Command + Mic + PDF) */}
           <form
-            onSubmit={handleSubmit}
-            className="border-t border-white/10 p-3.5 bg-panel/60 flex items-center gap-2.5"
+            onSubmit={handlePlanSubmit}
+            className="p-3.5 sm:p-4 border-t border-[#F5EFE6]/12 bg-[#13110F] space-y-2.5"
           >
-            {onUploadPdf && (
+            {/* Quick sample command chips & optional task target */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SAMPLE_VOICE_COMMANDS.slice(0, 4).map((cmd) => (
+                  <button
+                    key={cmd}
+                    type="button"
+                    disabled={isRunningVoiceCommand || isPlanning}
+                    onClick={() => {
+                      setUnifiedInput(cmd);
+                      onRunVoiceCommandText?.(cmd, {
+                        contextTaskId: voiceContextTaskId || null
+                      });
+                    }}
+                    className="rounded-sm bg-[#1A1714] hover:bg-[#231F1B] border border-[#F5EFE6]/12 px-2 py-1 text-[11px] text-[#B6ACA0] hover:text-[#F5EFE6] transition"
+                  >
+                    {cmd}
+                  </button>
+                ))}
+              </div>
+              {pendingTasks.length > 0 && (
+                <select
+                  value={voiceContextTaskId}
+                  onChange={(e) => setVoiceContextTaskId(e.target.value)}
+                  aria-label="Target task context"
+                  className="pn-input px-2.5 py-1 text-[11px] max-w-[190px]"
+                >
+                  <option value="">Target: Auto (Ask if unclear)</option>
+                  {pendingTasks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <label
-                title="Upload Assignment / Syllabus / Timetable PDF"
-                className={`shrink-0 h-11 px-3 rounded-xl flex items-center justify-center gap-1.5 border cursor-pointer transition ${
-                  isUploadingPdf
-                    ? 'bg-purple-electric/30 text-white border-purple-electric animate-pulse'
-                    : 'bg-elevated hover:bg-purple-electric/25 text-purple-glow border-white/15'
-                }`}
+                title="Upload a PDF assignment, brief, or syllabus"
+                className="cursor-pointer shrink-0 h-11 px-3 rounded-sm pn-btn-secondary flex items-center justify-center gap-1.5 text-xs"
               >
-                <FileUp className="h-4 w-4" />
-                <span className="hidden sm:inline text-xs font-semibold">PDF</span>
+                <FileUp className="h-4 w-4 text-[#D9822B]" />
+                <span className="hidden sm:inline">PDF</span>
                 <input
                   type="file"
                   accept="application/pdf,.pdf"
                   disabled={isUploadingPdf}
-                  className="hidden"
+                  className="sr-only"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) onUploadPdf(file);
+                    if (file && onUploadPdf) onUploadPdf(file);
                     e.target.value = '';
                   }}
                 />
               </label>
-            )}
-            <button
-              type="button"
-              onClick={isRecording ? onStopRecording : onStartRecording}
-              disabled={isTranscribing}
-              title={isRecording ? 'Stop recording' : 'Speak with Sarvam Saaras'}
-              className={`shrink-0 h-11 px-3 rounded-xl flex items-center justify-center gap-1.5 border transition ${
-                isRecording
-                  ? 'bg-pink-pulse text-void border-pink-pulse animate-pulse font-mono text-xs font-bold'
-                  : 'bg-elevated hover:bg-purple-electric/25 text-slate-200 border-white/15 w-11 px-0'
-              }`}
-            >
-              {isRecording ? (
-                <>
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>{recordingSeconds}s</span>
-                </>
-              ) : (
-                <Mic className="h-4 w-4" />
-              )}
-            </button>
 
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={
-                isTranscribing
-                  ? 'Transcribing voice via Sarvam Saaras...'
-                  : 'Tell ProcrastiNATION what to plan, tweak, or execute...'
-              }
-              className="flex-1 rounded-xl bg-void border border-white/15 focus:border-purple-electric focus:outline-none px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500"
-            />
+              <button
+                type="button"
+                disabled={isRunningVoiceCommand || isPlanning}
+                onPointerDown={() => {
+                  if (isRecording || isRunningVoiceCommand) return;
+                  setPttHolding(true);
+                  onStartVoiceCommandRecording?.(voiceContextTaskId || null);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+                    e.preventDefault();
+                    if (isRecording) {
+                      setPttHolding(false);
+                      onStopRecording?.();
+                    } else {
+                      onStartVoiceCommandRecording?.(voiceContextTaskId || null);
+                    }
+                  }
+                }}
+                title="Hold to speak a voice command (EN / HI / MR)"
+                aria-label="Hold to talk voice command"
+                className={`shrink-0 h-11 px-3 rounded-sm flex items-center justify-center gap-1.5 font-mono text-xs border transition ${
+                  isRecording
+                    ? 'bg-[#A63A2B] border-[#E8846B] text-[#F5EFE6]'
+                    : 'pn-btn-secondary'
+                }`}
+              >
+                {isRecording ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    <span>{recordingSeconds}s</span>
+                  </>
+                ) : (
+                  <Mic className="h-4 w-4 text-[#D9822B]" />
+                )}
+              </button>
 
-            <button
-              type="submit"
-              disabled={isPlanning || !input.trim()}
-              className="shrink-0 h-11 px-4 rounded-xl bg-purple-electric hover:bg-purple-bright text-white font-semibold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-40"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Send</span>
-            </button>
+              <input
+                ref={unifiedInputRef}
+                type="text"
+                value={unifiedInput}
+                onChange={(e) => setUnifiedInput(e.target.value)}
+                placeholder="Type any task, tweak the plan, or enter a voice command..."
+                className="pn-input flex-1 min-w-[160px] px-3.5 py-2.5 text-sm"
+              />
+
+              <button
+                type="button"
+                disabled={isRunningVoiceCommand || !unifiedInput.trim()}
+                onClick={handleRunUnifiedAsCommand}
+                title="Run input as quick voice command"
+                className="pn-btn-secondary shrink-0 h-11 px-3 text-xs disabled:opacity-40"
+              >
+                Command
+              </button>
+
+              <button
+                type="submit"
+                disabled={isPlanning || !unifiedInput.trim()}
+                className="pn-btn-primary shrink-0 h-11 px-4 text-xs inline-flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Plan</span>
+              </button>
+            </div>
           </form>
         </div>
 
-        {/* Right Column: Executed Artifacts Vault */}
-        <div className="xl:col-span-5 card-surface p-4 sm:p-5 flex flex-col">
+        {/* Right: Generated Real Outputs Vault */}
+        <div className="xl:col-span-5 pn-surface p-4 sm:p-5 flex flex-col">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-display text-base font-bold text-white">
+            <h2 className="font-sans text-base font-semibold text-[#F5EFE6]">
               Generated Outputs
             </h2>
-            <span className="font-mono text-[11px] text-slate-400">
-              {artifacts.length} ARTIFACTS
-            </span>
+            {artifacts.length > 0 && (
+              <span className="font-mono text-[11px] text-[#877D71]">
+                {artifacts.length} SAVED
+              </span>
+            )}
           </div>
 
           {artifacts.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 p-8 text-center">
-              <FileText className="h-7 w-7 text-slate-500 mb-2" />
-              <p className="text-sm font-semibold text-slate-300">
-                No generated artifacts yet
+            <div className="flex-1 flex flex-col items-center justify-center rounded-sm border border-[#F5EFE6]/12 p-8 text-center">
+              <FileText className="h-6 w-6 text-[#877D71] mb-2" />
+              <p className="text-sm font-medium text-[#F5EFE6]">
+                No generated outputs yet
               </p>
-              <p className="mt-1 text-xs text-slate-500 max-w-xs">
-                When you approve a plan with study notes, presentation outlines,
-                or email drafts, the real generated outputs appear here.
+              <p className="mt-1 text-xs text-[#877D71] max-w-xs">
+                Study notes, presentation outlines, and email drafts appear here
+                once you approve a plan.
               </p>
             </div>
           ) : (
@@ -1134,14 +971,15 @@ export function AgentView({
                   return (
                     <button
                       key={art.id}
+                      type="button"
                       onClick={() => setSelectedArtifact(art)}
-                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
+                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium border transition ${
                         selected
-                          ? 'bg-purple-electric/20 text-white border-purple-electric/50'
-                          : 'bg-panel text-slate-400 border-white/10 hover:text-slate-200'
+                          ? 'bg-[#231F1B] text-[#F5EFE6] border-[#D9822B]'
+                          : 'bg-[#1A1714] text-[#B6ACA0] border-[#F5EFE6]/12 hover:text-[#F5EFE6]'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5 text-lime-neon" />
+                      <Icon className="h-3.5 w-3.5 text-[#D9822B]" />
                       <span className="max-w-[140px] truncate">{art.title}</span>
                     </button>
                   );
@@ -1149,43 +987,47 @@ export function AgentView({
               </div>
 
               {activeArtifact && (
-                <div className="card-panel p-4 flex-1 flex flex-col justify-between gap-3">
+                <div className="pn-panel p-4 flex-1 flex flex-col justify-between gap-3">
                   <div>
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div>
-                        <span className="font-mono text-[10px] uppercase text-blue-cyber">
+                        <span className="font-mono text-[10px] uppercase text-[#D9822B]">
                           {activeArtifact.type.replace('_', ' ')} •{' '}
-                          {activeArtifact.status}
+                          {activeArtifact.type === 'email_draft'
+                            ? `draft (${activeArtifact.status}, never auto-sent)`
+                            : activeArtifact.status}
                         </span>
-                        <h3 className="font-display text-sm font-bold text-white">
+                        <h3 className="font-sans text-sm font-semibold text-[#F5EFE6]">
                           {activeArtifact.title}
                         </h3>
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleCopy(activeArtifact)}
-                        className="p-1.5 rounded-lg bg-elevated text-slate-300 hover:text-lime-neon transition"
+                        className="pn-btn-secondary p-1.5"
                         title="Copy content"
+                        aria-label="Copy output"
                       >
                         {copiedId === activeArtifact.id ? (
-                          <CheckCircle2 className="h-4 w-4 text-lime-neon" />
+                          <CheckCircle2 className="h-4 w-4 text-[#8FA876]" />
                         ) : (
                           <Copy className="h-4 w-4" />
                         )}
                       </button>
                     </div>
 
-                    <div className="mt-2 max-h-[300px] overflow-y-auto rounded-lg bg-void/80 border border-white/10 p-3 text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">
+                    <div className="mt-2 max-h-[300px] overflow-y-auto rounded-sm bg-[#0B0A09] border border-[#F5EFE6]/12 p-3 text-xs text-[#DFD7CA] whitespace-pre-wrap leading-relaxed">
                       {activeArtifact.content_markdown}
                     </div>
 
                     {onTranslateArtifact && (
-                      <div className="mt-3 flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                        <Languages className="h-3.5 w-3.5 text-purple-glow" />
+                      <div className="mt-3 flex flex-wrap items-center gap-2 pt-2 border-t border-[#F5EFE6]/10">
+                        <Languages className="h-3.5 w-3.5 text-[#D9822B]" />
                         <select
                           value={translateTarget}
                           onChange={(e) => setTranslateTarget(e.target.value)}
                           aria-label="Translate artifact target language"
-                          className="rounded-lg bg-void border border-white/15 px-2.5 py-1 text-[11px] text-slate-200 focus:outline-none"
+                          className="pn-input px-2.5 py-1 text-[11px]"
                         >
                           <option value="hi-IN">Hindi (hi-IN)</option>
                           <option value="mr-IN">Marathi (mr-IN)</option>
@@ -1210,7 +1052,7 @@ export function AgentView({
                               setTranslating(false);
                             }
                           }}
-                          className="rounded-lg bg-purple-electric/20 hover:bg-purple-electric/35 border border-purple-electric/40 px-2.5 py-1 text-[11px] font-semibold text-purple-glow transition disabled:opacity-50"
+                          className="pn-btn-secondary px-2.5 py-1 text-[11px] disabled:opacity-50"
                         >
                           {translating ? 'Translating...' : 'Translate Output'}
                         </button>
@@ -1219,16 +1061,18 @@ export function AgentView({
                   </div>
 
                   {activeArtifact.type === 'email_draft' && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F5EFE6]/10">
                       <a
                         href={`mailto:${encodeURIComponent(
                           activeArtifact.content_json?.to || ''
                         )}?subject=${encodeURIComponent(
                           activeArtifact.content_json?.subject || activeArtifact.title
                         )}&body=${encodeURIComponent(
-                          activeArtifact.content_json?.body || activeArtifact.content_markdown || ''
+                          activeArtifact.content_json?.body ||
+                            activeArtifact.content_markdown ||
+                            ''
                         )}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-cyber/20 border border-blue-cyber/40 px-3 py-1.5 text-xs font-semibold text-blue-cyber hover:bg-blue-cyber/30 transition"
+                        className="pn-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                       >
                         <Mail className="h-3.5 w-3.5" />
                         Open in Mail App
@@ -1237,10 +1081,10 @@ export function AgentView({
                         <button
                           type="button"
                           onClick={() => onApproveArtifactEmail(activeArtifact.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-lime-neon/15 border border-lime-neon/40 px-3 py-1.5 text-xs font-semibold text-lime-neon hover:bg-lime-neon/25 transition"
+                          className="pn-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                         >
-                          <Check className="h-3.5 w-3.5" />
-                          Approve & Mark Ready
+                          <Check className="h-3.5 w-3.5 text-[#8FA876]" />
+                          Approve Draft
                         </button>
                       )}
                     </div>

@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Clock,
   Plus,
   Sparkles,
   Timer,
-  Trash2,
-  ChevronDown,
-  ChevronRight
+  Trash2
 } from 'lucide-react';
 import { PriorityBadge, formatDeadline } from '../components/PriorityBadge.jsx';
 
@@ -62,20 +62,21 @@ export function TasksView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">
+          <h1 className="font-editorial text-4xl sm:text-5xl tracking-[0.02em] uppercase text-[#F5EFE6]">
             My Tasks
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400">
-            Track tasks, check off micro-subtasks, or summon the AI agent on any
-            item.
+          <p className="text-xs sm:text-sm text-[#B6ACA0]">
+            Check off subtasks, get a 2-minute kickoff with Start for me, or
+            lock into Focus Mode.
           </p>
         </div>
 
         <button
+          type="button"
           onClick={() => setShowAdd((v) => !v)}
-          className="self-start sm:self-auto inline-flex items-center gap-2 rounded-xl bg-lime-neon hover:bg-lime-soft text-void font-display font-bold text-xs px-4 py-2.5 shadow-glow-lime transition"
+          className="pn-btn-primary self-start sm:self-auto inline-flex items-center gap-1.5 text-xs px-4 py-2.5"
         >
           <Plus className="h-4 w-4" />
           <span>New Task</span>
@@ -86,27 +87,28 @@ export function TasksView({
       {showAdd && (
         <form
           onSubmit={handleSubmit}
-          className="card-surface p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3"
+          className="pn-surface p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3"
         >
           <input
             type="text"
             required
-            placeholder="Task title (e.g. Finish Data Structures assignment)"
+            placeholder="Task title (anything you need to get done)"
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
-            className="sm:col-span-2 rounded-xl bg-void border border-white/15 px-3.5 py-2.5 text-sm text-white focus:border-lime-neon focus:outline-none"
+            className="pn-input sm:col-span-2 px-3.5 py-2.5 text-sm"
           />
           <input
             type="text"
             placeholder="Notes or context (optional)"
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
-            className="sm:col-span-2 rounded-xl bg-void border border-white/15 px-3.5 py-2.5 text-sm text-white focus:border-lime-neon focus:outline-none"
+            className="pn-input sm:col-span-2 px-3.5 py-2.5 text-sm"
           />
           <select
             value={form.priority}
             onChange={(e) => setForm({ ...form, priority: e.target.value })}
-            className="rounded-xl bg-void border border-white/15 px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none"
+            aria-label="Priority"
+            className="pn-input px-3.5 py-2.5 text-sm"
           >
             <option value="critical">Priority: Critical</option>
             <option value="high">Priority: High</option>
@@ -117,20 +119,18 @@ export function TasksView({
             type="datetime-local"
             value={form.due_at}
             onChange={(e) => setForm({ ...form, due_at: e.target.value })}
-            className="rounded-xl bg-void border border-white/15 px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none"
+            aria-label="Deadline"
+            className="pn-input px-3.5 py-2.5 text-sm"
           />
           <div className="sm:col-span-2 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowAdd(false)}
-              className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+              className="pn-btn-secondary px-4 py-2 text-xs"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-purple-electric hover:bg-purple-bright text-white px-4 py-2 text-xs font-semibold transition"
-            >
+            <button type="submit" className="pn-btn-primary px-4 py-2 text-xs">
               Save Task
             </button>
           </div>
@@ -138,50 +138,54 @@ export function TasksView({
       )}
 
       {/* Filter Pills */}
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'all', label: `All (${tasks.length})` },
-          {
-            id: 'pending',
-            label: `Active (${tasks.filter((t) => t.status !== 'done').length})`
-          },
-          {
-            id: 'urgent',
-            label: `Urgent (${
-              tasks.filter(
-                (t) =>
-                  t.status !== 'done' &&
-                  (t.priority === 'critical' || t.priority === 'high')
-              ).length
-            })`
-          },
-          {
-            id: 'done',
-            label: `Done (${tasks.filter((t) => t.status === 'done').length})`
-          }
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setFilter(tab.id)}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition ${
-              filter === tab.id
-                ? 'bg-purple-electric/25 text-white border-purple-electric/50'
-                : 'bg-panel text-slate-400 border-white/10 hover:text-slate-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {tasks.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'all', label: `All (${tasks.length})` },
+            {
+              id: 'pending',
+              label: `Active (${tasks.filter((t) => t.status !== 'done').length})`
+            },
+            {
+              id: 'urgent',
+              label: `Urgent (${
+                tasks.filter(
+                  (t) =>
+                    t.status !== 'done' &&
+                    (t.priority === 'critical' || t.priority === 'high')
+                ).length
+              })`
+            },
+            {
+              id: 'done',
+              label: `Done (${tasks.filter((t) => t.status === 'done').length})`
+            }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`rounded-sm px-3 py-1.5 text-xs font-medium border transition ${
+                filter === tab.id
+                  ? 'bg-[#D9822B] text-[#110F0D] border-[#D9822B] font-semibold'
+                  : 'bg-[#13110F] text-[#B6ACA0] border-[#F5EFE6]/15 hover:text-[#F5EFE6]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Tasks List */}
       {filtered.length === 0 ? (
-        <div className="card-surface p-10 text-center">
-          <p className="font-display text-base font-bold text-slate-200">
-            Nothing here yet.
+        <div className="pn-surface p-8 text-center">
+          <p className="font-sans text-sm font-semibold text-[#F5EFE6]">
+            No tasks in this view.
           </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Add a task manually or ask the AI Agent to break down your day.
+          <p className="mt-1 text-xs text-[#877D71]">
+            Add a task manually, upload a PDF, or describe what you are avoiding
+            on Home.
           </p>
         </div>
       ) : (
@@ -192,48 +196,50 @@ export function TasksView({
             return (
               <div
                 key={task.id}
-                className={`card-surface p-4 transition ${
+                className={`pn-surface p-4 transition ${
                   task.status === 'done' ? 'opacity-65' : ''
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <button
+                      type="button"
                       onClick={() => onToggleTask(task)}
-                      className="mt-0.5 text-slate-400 hover:text-lime-neon transition"
+                      aria-label={`Mark ${task.title} ${task.status === 'done' ? 'pending' : 'done'}`}
+                      className="mt-0.5 text-[#877D71] hover:text-[#D9822B] transition"
                     >
                       {task.status === 'done' ? (
-                        <CheckCircle2 className="h-5 w-5 text-lime-neon" />
+                        <CheckCircle2 className="h-5 w-5 text-[#8FA876]" />
                       ) : (
                         <Circle className="h-5 w-5" />
                       )}
                     </button>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3
+                        <h2
                           className={`text-sm font-semibold ${
                             task.status === 'done'
-                              ? 'line-through text-slate-400'
-                              : 'text-white'
+                              ? 'line-through text-[#877D71]'
+                              : 'text-[#F5EFE6]'
                           }`}
                         >
                           {task.title}
-                        </h3>
+                        </h2>
                         <PriorityBadge priority={task.priority} />
                         {task.ai_generated === 1 && (
-                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-blue-cyber/10 text-blue-cyber border border-blue-cyber/25">
-                            AI PLAN
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-[#1A1714] text-[#DFD7CA] border border-[#F5EFE6]/15">
+                            AGENT PLAN
                           </span>
                         )}
                       </div>
                       {task.description && (
-                        <p className="mt-1 text-xs text-slate-400">
+                        <p className="mt-1 text-xs text-[#B6ACA0]">
                           {task.description}
                         </p>
                       )}
-                      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#B6ACA0]">
                         <span className="flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-blue-cyber" />
+                          <Clock className="h-3 w-3 text-[#D9822B]" />
                           {formatDeadline(task.due_at)}
                         </span>
                         <span>
@@ -241,12 +247,12 @@ export function TasksView({
                           {task.actual_minutes > 0 ? ` • Actual ${task.actual_minutes}m` : ''}
                         </span>
                         {task.snooze_count > 0 && (
-                          <span className="text-pink-pulse">
+                          <span className="text-[#E8846B]">
                             Snoozed {task.snooze_count}x
                           </span>
                         )}
                         {task.scheduled_slot && (
-                          <span className="text-purple-glow">
+                          <span className="text-[#D9822B]">
                             Slot: {task.scheduled_slot}
                           </span>
                         )}
@@ -254,48 +260,56 @@ export function TasksView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {task.status !== 'done' && onStartForMe && (
                       <button
+                        type="button"
                         onClick={() => onStartForMe(task)}
                         disabled={startingTaskId === task.id}
-                        className="rounded-lg bg-lime-neon hover:bg-lime-soft text-void px-2.5 py-1.5 text-[11px] font-display font-bold transition disabled:opacity-50"
+                        className="pn-btn-primary px-2.5 py-1.5 text-[11px] disabled:opacity-50"
                       >
                         {startingTaskId === task.id ? 'Starting...' : 'Start for me'}
                       </button>
                     )}
                     {task.status !== 'done' && onSnoozeTask && (
                       <button
+                        type="button"
                         onClick={() => onSnoozeTask(task)}
                         title="Snooze task +1 hour"
-                        className="rounded-lg bg-panel hover:bg-pink-pulse/15 text-slate-300 hover:text-pink-pulse border border-white/10 px-2 py-1.5 font-mono text-[10px] transition"
+                        className="pn-btn-secondary px-2 py-1.5 font-mono text-[10px] hover:text-[#E8846B]"
                       >
                         +1h
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={() => onAskAgentForTask(task)}
                       title="Ask AI Agent to generate notes or break down"
-                      className="p-2 rounded-lg bg-panel hover:bg-purple-electric/25 text-purple-glow border border-white/10 transition"
+                      aria-label={`Ask agent about ${task.title}`}
+                      className="pn-btn-secondary p-2 text-[#D9822B]"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => onOpenFocus(task)}
                       title="Launch Focus Mode on this task"
-                      className="p-2 rounded-lg bg-panel hover:bg-blue-cyber/20 text-blue-cyber border border-white/10 transition"
+                      aria-label={`Focus on ${task.title}`}
+                      className="pn-btn-secondary p-2 text-[#DFD7CA]"
                     >
                       <Timer className="h-3.5 w-3.5" />
                     </button>
                     {hasSubtasks && (
                       <button
+                        type="button"
                         onClick={() =>
                           setExpanded((prev) => ({
                             ...prev,
                             [task.id]: !isOpen
                           }))
                         }
-                        className="p-2 rounded-lg bg-panel text-slate-400 border border-white/10"
+                        aria-label="Toggle subtasks"
+                        className="pn-btn-secondary p-2 text-[#877D71]"
                       >
                         {isOpen ? (
                           <ChevronDown className="h-3.5 w-3.5" />
@@ -305,9 +319,11 @@ export function TasksView({
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={() => onDeleteTask(task.id)}
                       title="Delete task"
-                      className="p-2 rounded-lg bg-panel hover:bg-pink-pulse/20 text-slate-400 hover:text-pink-pulse border border-white/10 transition"
+                      aria-label={`Delete ${task.title}`}
+                      className="pn-btn-secondary p-2 text-[#877D71] hover:text-[#E8846B]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -315,22 +331,30 @@ export function TasksView({
                 </div>
 
                 {hasSubtasks && isOpen && (
-                  <div className="mt-3 ml-8 pl-3 border-l border-white/10 space-y-1.5">
+                  <div className="mt-3 pt-3 border-t border-[#F5EFE6]/10 pl-8 space-y-1.5">
                     {task.subtasks.map((sub) => (
                       <button
                         key={sub.id}
+                        type="button"
                         onClick={() => onToggleSubtask(task.id, sub)}
-                        className="w-full flex items-center gap-2.5 text-left py-1 text-xs text-slate-300 hover:text-white transition"
+                        className="w-full flex items-center justify-between gap-2 text-left text-xs text-[#DFD7CA] hover:text-[#F5EFE6]"
                       >
-                        {sub.is_done ? (
-                          <CheckCircle2 className="h-4 w-4 text-lime-neon shrink-0" />
-                        ) : (
-                          <Circle className="h-4 w-4 text-slate-500 shrink-0" />
-                        )}
-                        <span
-                          className={sub.is_done ? 'line-through text-slate-500' : ''}
-                        >
-                          {sub.title}
+                        <span className="flex items-center gap-2 min-w-0">
+                          {sub.is_done ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#8FA876] shrink-0" />
+                          ) : (
+                            <Circle className="h-3.5 w-3.5 text-[#877D71] shrink-0" />
+                          )}
+                          <span
+                            className={
+                              sub.is_done ? 'line-through text-[#877D71]' : ''
+                            }
+                          >
+                            {sub.title}
+                          </span>
+                        </span>
+                        <span className="font-mono text-[10px] text-[#877D71] shrink-0">
+                          {sub.estimated_minutes || 15}m
                         </span>
                       </button>
                     ))}

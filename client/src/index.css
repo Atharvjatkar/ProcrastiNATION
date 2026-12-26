@@ -5,36 +5,77 @@
 @layer base {
   html {
     color-scheme: dark;
-    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: 'Jost', 'Noto Sans Devanagari', system-ui, sans-serif;
   }
 
   body {
-    background-color: #07080d;
-    color: #f1f5f9;
+    background-color: #0b0a09;
+    color: #f5efe6;
     overflow-x: hidden;
   }
 }
 
-.bg-subtle-grid {
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: 36px 36px;
+/* Shared Design System Tokens */
+.pn-surface {
+  background-color: #13110f;
+  border: 1px solid rgba(245, 239, 230, 0.14);
+  border-radius: 0.25rem;
 }
 
-.card-surface {
-  background-color: #0e1019;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 1rem;
+.pn-panel {
+  background-color: #1a1714;
+  border: 1px solid rgba(245, 239, 230, 0.12);
+  border-radius: 0.25rem;
 }
 
-.card-panel {
-  background-color: #141724;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 0.875rem;
+.pn-input {
+  background-color: #0b0a09;
+  border: 1px solid rgba(245, 239, 230, 0.2);
+  border-radius: 0.25rem;
+  color: #f5efe6;
 }
 
-/* Custom sleek scrollbars */
+.pn-input::placeholder {
+  color: #7d7469;
+}
+
+.pn-input:focus {
+  border-color: #d9822b;
+  outline: none;
+}
+
+.pn-btn-primary {
+  background-color: #d9822b;
+  color: #110f0d;
+  font-weight: 600;
+  border-radius: 0.25rem;
+  transition: background-color 150ms ease;
+}
+
+.pn-btn-primary:hover:not(:disabled) {
+  background-color: #e5923c;
+}
+
+.pn-btn-secondary {
+  background-color: #1a1714;
+  border: 1px solid rgba(245, 239, 230, 0.22);
+  color: #f5efe6;
+  font-weight: 500;
+  border-radius: 0.25rem;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.pn-btn-secondary:hover:not(:disabled) {
+  border-color: #d9822b;
+  background-color: #231f1b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -45,10 +86,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(139, 92, 246, 0.3);
+  background: rgba(245, 239, 230, 0.18);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(184, 255, 46, 0.5);
+  background: rgba(217, 130, 43, 0.55);
 }

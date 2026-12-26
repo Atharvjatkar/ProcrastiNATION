@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api/client.js';
 import { useVoiceAgent } from './hooks/useVoiceAgent.js';
 import { Navigation } from './components/Navigation.jsx';
 import { AuthGate } from './components/AuthGate.jsx';
-import { HomeView } from './views/HomeView.jsx';
+import { HorizonCanvas } from './components/HorizonCanvas.jsx';
+import { TaskHorizonScreen } from './components/TaskHorizonScreen.jsx';
 import { AgentView } from './views/AgentView.jsx';
 import { TasksView } from './views/TasksView.jsx';
 import { FocusView } from './views/FocusView.jsx';
 import { ActivityView } from './views/ActivityView.jsx';
+import { SettingsView } from './views/SettingsView.jsx';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
@@ -94,6 +96,7 @@ export default function App() {
         ? await api.register(payload)
         : await api.login(payload);
     setUser(res.user);
+    setActiveTab('home');
     await loadWorkspace();
     showToast(`Welcome back, ${res.user.display_name}!`);
   };
@@ -101,13 +104,23 @@ export default function App() {
   const handleGuestStart = async () => {
     const res = await api.guestSession();
     setUser(res.user);
+    setActiveTab('home');
     await loadWorkspace();
     showToast('Workspace ready. Stop scrolling, start doing.');
   };
 
+  const ensureGuestSession = useCallback(async () => {
+    if (user) return user;
+    const res = await api.guestSession();
+    setUser(res.user);
+    await loadWorkspace();
+    return res.user;
+  }, [user, loadWorkspace]);
+
   const handleLogout = async () => {
     await api.logout();
     setUser(null);
+    setActiveTab('home');
     setTasks([]);
     setActivities([]);
     setMemories([]);
@@ -406,14 +419,14 @@ export default function App() {
 
   const handleRunVoiceCommandText = async (
     textCommand,
-    { contextTaskId = null, clarifyTaskId = null } = {}
+    { contextTaskId = null, clarifyTaskId = null, languageCode = null } = {}
   ) => {
     if (!textCommand?.trim()) return;
     setIsRunningVoiceCommand(true);
     try {
       const res = await api.voiceCommandText({
         textCommand: textCommand.trim(),
-        languageCode: voiceLanguage,
+        languageCode: languageCode || voiceLanguage,
         contextTaskId,
         clarifyTaskId,
         speaker: voiceSpeaker
@@ -496,6 +509,70 @@ export default function App() {
     }
   };
 
+  const handleStartSomethingNew = async (title) => {
+    const created = await api.createTask({
+      title,
+      priority: 'high',
+      category: 'study',
+      estimated_minutes: 25
+    });
+    const newTask = created.task;
+    let launchTask = newTask;
+    let firstMove = `Spend 2 minutes opening "${title}" and writing the first piece.`;
+    try {
+      const startRes = await api.startForMe(newTask.id);
+      setTasks(startRes.tasks || [newTask]);
+      setToolCalls(startRes.toolCalls || []);
+      if (startRes.artifact) {
+        setArtifacts((prev) => [
+          startRes.artifact,
+          ...prev.filter((a) => a.id !== startRes.artifact.id)
+        ]);
+      }
+      launchTask =
+        (startRes.tasks || []).find((t) => t.id === newTask.id) || newTask;
+      firstMove = startRes.two_minute_action || firstMove;
+      setLaunchPack({
+        task: launchTask,
+        two_minute_action: firstMove,
+        artifact: startRes.artifact
+      });
+    } catch {
+      setTasks((prev) => [newTask, ...prev]);
+    }
+    const actRes = await api.getActivity().catch(() => null);
+    if (actRes?.activities) setActivities(actRes.activities);
+    setFocusTask(launchTask);
+    setActiveTab('focus');
+    showToast(`2-Min First Step: ${firstMove}`);
+  };
+
+  const handlePlanWithDeadline = async ({
+    title,
+    deadlineContext
+  }) => {
+    const prompt = deadlineContext ? `${title} (due: ${deadlineContext})` : title;
+    await handleSendToAgent(prompt);
+  };
+
+  const handleOpenRescueWithMinutes = async (titleOrNull, minutesLeft) => {
+    if (titleOrNull) {
+      const dueAt =
+        minutesLeft !== null && Number.isFinite(minutesLeft)
+          ? new Date(Date.now() + minutesLeft * 60000).toISOString()
+          : null;
+      const created = await api.createTask({
+        title: titleOrNull,
+        priority: 'critical',
+        due_at: dueAt,
+        estimated_minutes: 60
+      });
+      setTasks((prev) => [created.task, ...prev]);
+      setFocusTask(created.task);
+    }
+    setActiveTab('focus');
+  };
+
   const handleStartForMe = async (task) => {
     setStartingTaskId(task.id);
     try {
@@ -515,7 +592,7 @@ export default function App() {
       });
       const actRes = await api.getActivity();
       setActivities(actRes.activities || []);
-      showToast('Starter draft & 2-minute launch ready!');
+      showToast(`2-Min First Step: ${res.two_minute_action}`);
     } catch (err) {
       showToast(err.message || 'Could not generate starter draft', 'error');
     } finally {
@@ -523,10 +600,30 @@ export default function App() {
     }
   };
 
+  const pendingCount = tasks.filter((t) => t.status !== 'done').length;
+
+  const nearestTimedTask = useMemo(() => {
+    const timed = tasks
+      .filter((t) => t.status !== 'done' && t.due_at)
+      .sort((a, b) => new Date(a.due_at).getTime() - new Date(b.due_at).getTime());
+    return timed[0] || null;
+  }, [tasks]);
+
+  const nearestMinutesLeft = useMemo(() => {
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('previewMinutes');
+      if (q !== null && q !== '' && q !== 'morning' && Number.isFinite(Number(q))) {
+        return Number(q);
+      }
+    }
+    if (!nearestTimedTask?.due_at) return null;
+    return Math.round((new Date(nearestTimedTask.due_at).getTime() - Date.now()) / 60000);
+  }, [nearestTimedTask]);
+
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-void flex items-center justify-center text-sm font-mono text-slate-400">
-        Booting ProcrastiNATION...
+      <div className="min-h-screen bg-[#0B0A09] flex items-center justify-center text-sm font-sans text-[#B6ACA0]">
+        Loading ProcrastiNATION...
       </div>
     );
   }
@@ -540,53 +637,66 @@ export default function App() {
     );
   }
 
-  const pendingCount = tasks.filter((t) => t.status !== 'done').length;
+  if (activeTab === 'home') {
+    return (
+      <TaskHorizonScreen
+        user={user}
+        tasks={tasks}
+        focusMinutesToday={focusMinutesToday}
+        onLogout={handleLogout}
+        onEnsureGuest={ensureGuestSession}
+        onNavigate={(tab) => setActiveTab(tab)}
+        onStartSomethingNew={handleStartSomethingNew}
+        onPlanWithDeadline={handlePlanWithDeadline}
+        onOpenRescueWithMinutes={handleOpenRescueWithMinutes}
+        onUploadPdf={handleUploadPdf}
+        onStartForMe={handleStartForMe}
+        onOpenFocus={(t) => {
+          setFocusTask(t || null);
+          setActiveTab('focus');
+        }}
+        onSpeakDailyBrief={handleSpeakDailyBrief}
+        isSpeaking={voice.isSpeaking}
+        isUploadingPdf={isUploadingPdf}
+        startingTaskId={startingTaskId}
+      />
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-void bg-subtle-grid text-slate-100">
+    <div className="min-h-screen bg-[#0B0A09] text-[#F5EFE6]">
       <Navigation
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         pendingCount={pendingCount}
-        sarvamConfigured={health.sarvamConfigured}
         user={user}
         onLogout={handleLogout}
-        onResetDemoData={handleResetDemoData}
       />
 
-      <main className="lg:pl-64 pb-24 lg:pb-10">
+      <main className="lg:pl-60 pb-20 lg:pb-10">
+        {/* Thin connected sky/sea horizon strip across interior screens */}
+        <div className="relative h-14 sm:h-16 w-full overflow-hidden border-b border-[#F5EFE6]/12 bg-[#0B0A09]">
+          <HorizonCanvas minutesLeft={nearestMinutesLeft} compact />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0A09]/85 via-[#0B0A09]/40 to-transparent"
+          />
+          <div className="relative z-10 max-w-6xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center">
+            <p className="font-mono text-[11px] text-[#DFD7CA] truncate max-w-[70%]">
+              {nearestTimedTask
+                ? `Nearest deadline: ${nearestTimedTask.title}`
+                : 'No urgent deadline queued'}
+            </p>
+          </div>
+        </div>
+
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {loadingData && tasks.length === 0 ? (
-            <div className="card-surface p-8 text-center font-mono text-xs text-slate-400">
-              Syncing your tasks &amp; memory...
+            <div className="pn-surface p-8 text-center font-mono text-xs text-[#877D71]">
+              Syncing your workspace...
             </div>
           ) : (
             <>
-              {activeTab === 'home' && (
-                <HomeView
-                  tasks={tasks}
-                  focusMinutesToday={focusMinutesToday}
-                  onToggleTask={handleToggleTask}
-                  onSendToAgent={handleSendToAgent}
-                  onOpenFocus={(t) => {
-                    setFocusTask(t);
-                    setActiveTab('focus');
-                  }}
-                  onStartForMe={handleStartForMe}
-                  startingTaskId={startingTaskId}
-                  onNavigate={setActiveTab}
-                  onUploadPdf={handleUploadPdf}
-                  isUploadingPdf={isUploadingPdf}
-                  onSpeakSummary={handleSpeakDailyBrief}
-                  nudgeLanguage={nudgeLanguage}
-                  onNudgeLanguageChange={setNudgeLanguage}
-                  nudgeIntervalMin={nudgeIntervalMin}
-                  onNudgeIntervalChange={setNudgeIntervalMin}
-                  onTriggerNudge={() => handleTriggerNudge('manual')}
-                  isSpeaking={voice.isSpeaking}
-                />
-              )}
-
               {activeTab === 'agent' && (
                 <AgentView
                   tasks={tasks}
@@ -597,22 +707,11 @@ export default function App() {
                   isUploadingPdf={isUploadingPdf}
                   isExecuting={isExecuting}
                   isRecording={voice.isRecording}
-                  isTranscribing={voice.isTranscribing}
                   isSpeaking={voice.isSpeaking}
                   recordingSeconds={voice.recordingSeconds}
                   micDenied={voice.micDenied}
                   isRunningVoiceCommand={isRunningVoiceCommand}
                   voiceCommandResult={voiceCommandResult}
-                  voiceLanguage={voiceLanguage}
-                  onVoiceLanguageChange={setVoiceLanguage}
-                  voiceMode={voiceMode}
-                  onVoiceModeChange={setVoiceMode}
-                  voiceSpeaker={voiceSpeaker}
-                  onVoiceSpeakerChange={setVoiceSpeaker}
-                  selectedModel={selectedModel}
-                  onSelectedModelChange={setSelectedModel}
-                  availableChatModels={health.availableChatModels || []}
-                  availableSpeakers={health.availableSpeakers || []}
                   sarvamConfigured={health.sarvamConfigured}
                   onSendPrompt={handleSendToAgent}
                   onUploadPdf={handleUploadPdf}
@@ -620,9 +719,6 @@ export default function App() {
                   onRejectPlan={handleRejectPlan}
                   onApproveArtifactEmail={handleApproveArtifactEmail}
                   onTranslateArtifact={handleTranslateArtifact}
-                  onStartRecording={() =>
-                    voice.startRecording(voiceLanguage, voiceMode)
-                  }
                   onStopRecording={voice.stopRecording}
                   onStartVoiceCommandRecording={handleStartVoiceCommandRecording}
                   onRunVoiceCommandText={handleRunVoiceCommandText}
@@ -638,6 +734,7 @@ export default function App() {
                     )
                   }
                   onStopSpeaking={voice.stopSpeaking}
+                  onSpeakDailyBrief={handleSpeakDailyBrief}
                 />
               )}
 
@@ -667,6 +764,7 @@ export default function App() {
                 <FocusView
                   tasks={tasks}
                   selectedTask={focusTask}
+                  launchPack={launchPack}
                   onSelectTask={setFocusTask}
                   onToggleSubtask={handleToggleSubtask}
                   onCompleteFocusSession={handleCompleteFocus}
@@ -685,45 +783,69 @@ export default function App() {
                   onClearMemories={handleClearMemories}
                 />
               )}
+
+              {activeTab === 'settings' && (
+                <SettingsView
+                  selectedModel={selectedModel}
+                  onSelectedModelChange={setSelectedModel}
+                  availableChatModels={health.availableChatModels || []}
+                  voiceLanguage={voiceLanguage}
+                  onVoiceLanguageChange={setVoiceLanguage}
+                  voiceMode={voiceMode}
+                  onVoiceModeChange={setVoiceMode}
+                  voiceSpeaker={voiceSpeaker}
+                  onVoiceSpeakerChange={setVoiceSpeaker}
+                  availableSpeakers={health.availableSpeakers || []}
+                  nudgeLanguage={nudgeLanguage}
+                  onNudgeLanguageChange={setNudgeLanguage}
+                  nudgeIntervalMin={nudgeIntervalMin}
+                  onNudgeIntervalChange={setNudgeIntervalMin}
+                  onTriggerNudge={() => handleTriggerNudge('manual')}
+                  isSpeaking={voice.isSpeaking}
+                  sarvamConfigured={health.sarvamConfigured}
+                  onResetDemoData={handleResetDemoData}
+                />
+              )}
             </>
           )}
         </div>
       </main>
 
-      {launchPack && (
-        <div className="fixed inset-0 z-50 bg-void/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-xl card-surface border border-lime-neon/45 p-5 sm:p-6 space-y-4 shadow-glow-lime">
+      {launchPack && activeTab !== 'focus' && (
+        <div className="fixed inset-0 z-50 bg-[#0B0A09]/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl pn-surface border-[#D9822B]/55 p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-lime-neon">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#D9822B]">
                   START FOR ME • LAUNCHPAD
                 </span>
-                <h3 className="font-display text-lg font-bold text-white mt-0.5">
+                <h3 className="font-sans text-lg font-semibold text-[#F5EFE6] mt-0.5">
                   {launchPack.task.title}
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setLaunchPack(null)}
-                className="rounded-lg bg-panel px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+                className="pn-btn-secondary px-2.5 py-1 text-xs"
               >
                 Close
               </button>
             </div>
 
-            <div className="rounded-xl bg-lime-neon/10 border border-lime-neon/40 p-3.5">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-lime-neon font-bold">
-                Your ONE 2-Minute Next Action
+            <div className="pn-panel border-l-2 border-[#D9822B] p-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-[#D9822B] font-bold">
+                Your 2-Minute First Step
               </p>
-              <p className="mt-1 text-sm font-semibold text-white">
+              <p className="mt-1 text-sm font-medium text-[#F5EFE6]">
                 {launchPack.two_minute_action}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <p className="font-mono text-[10px] uppercase text-slate-400">
+              <p className="font-mono text-[10px] uppercase text-[#877D71]">
                 {launchPack.artifact?.title || 'Starter Draft'}
               </p>
-              <div className="max-h-64 overflow-y-auto rounded-xl bg-void border border-white/10 p-3.5 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+              <div className="max-h-60 overflow-y-auto pn-input p-3.5 text-xs text-[#DFD7CA] whitespace-pre-wrap leading-relaxed">
                 {launchPack.artifact?.content_markdown}
               </div>
             </div>
@@ -735,9 +857,9 @@ export default function App() {
                   navigator.clipboard?.writeText(
                     launchPack.artifact?.content_markdown || ''
                   );
-                  showToast('Starter draft copied!');
+                  showToast('Starter draft copied.');
                 }}
-                className="rounded-xl bg-panel hover:bg-elevated border border-white/15 px-3.5 py-2 text-xs font-semibold text-slate-200"
+                className="pn-btn-secondary px-3.5 py-2 text-xs"
               >
                 Copy Draft
               </button>
@@ -748,7 +870,7 @@ export default function App() {
                   setLaunchPack(null);
                   setActiveTab('focus');
                 }}
-                className="rounded-xl bg-lime-neon hover:bg-lime-soft text-void font-display font-bold text-xs px-4 py-2"
+                className="pn-btn-primary text-xs px-4 py-2"
               >
                 Open Focus Timer
               </button>
@@ -759,10 +881,10 @@ export default function App() {
 
       {toast && (
         <div
-          className={`fixed bottom-20 lg:bottom-6 right-5 z-50 rounded-xl bg-elevated px-4 py-2.5 text-xs font-semibold text-white border ${
+          className={`fixed bottom-20 lg:bottom-6 right-5 z-50 rounded-sm bg-[#1A1714] px-4 py-2.5 text-xs font-medium text-[#F5EFE6] border ${
             toast.tone === 'error'
-              ? 'border-pink-pulse/50'
-              : 'border-lime-neon/40 shadow-glow-lime'
+              ? 'border-[#E8846B]/60'
+              : 'border-[#D9822B]/55'
           }`}
         >
           {toast.message}

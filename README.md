@@ -1,14 +1,17 @@
 # ProcrastiNATION
 
 **Stop scrolling. Start doing.**  
-An AI-powered anti-procrastination task-execution agent powered by **Sarvam AI** (`sarvam-105b`, `saaras:v4`, `bulbul:v3`), React + Vite + Tailwind CSS, Node.js + Express, and SQLite.
+An AI-powered anti-procrastination task-execution agent powered by **Sarvam AI** (`sarvam-105b`, `sarvam-vision-v1`, `saaras:v4`, `bulbul:v3`, `mayura:v1`), React + Vite + Tailwind CSS, Node.js + Express, and SQLite.
 
-## Features
-- **AI Task-Execution Agent (Sarvam 105B)**: Parses messy natural-language instructions into prioritized tasks, micro-subtasks, realistic time-blocked schedules, and executable tool proposals.
-- **Human-in-the-Loop Approvals**: Review, toggle, or conversationally modify proposed actions before execution. Email drafts require explicit review/approval and never falsely claim delivery.
-- **Voice Interaction (Saaras v4 & Bulbul v3)**: Speak instructions directly via microphone (`POST /api/voice/transcribe`) and hear spoken task plans and daily briefs (`POST /api/voice/speak`, `POST /api/voice/daily-brief`).
-- **Real Tool Outputs**: Persists tasks, subtasks, structured study notes, presentation outlines, email drafts, focus sprints, activity logs, and inspectable/deletable AI memory in SQLite.
-- **Focus Mode**: Distraction-free 15m/25m/50m sprint timer linked directly to active tasks.
+## Core Features
+- **AI Task-Execution Agent (`sarvam-105b`)**: Parses messy natural-language instructions into prioritized tasks, micro-subtasks, realistic time-blocked schedules (`Asia/Kolkata`), and executable tool proposals.
+- **PDF Upload (`POST /api/agent/documents/extract`)**: Accepts PDF assignments, briefs, syllabi, and schedules via `sarvam-vision-v1`, extracts chunked tasks with deterministic IST deadline resolution, flags ambiguous or overdue deadlines, verifies source quotes against parsed text, and queues plans for review before saving.
+- **Deadline Rescue & Replan (`POST /api/agent/deadline-rescue`)**: Computes remaining time and IST schedule blocks deterministically on the backend, flags unrealistic workloads, preserves completed (`is_done`) subtasks on replanning, generates a starter outline + 2-minute first step, and launches Focus Mode upon approval.
+- **Voice Interaction & Commands (`saaras:v4`, `bulbul:v3`)**:
+  - Push-to-Talk & text fallback voice command router (`POST /api/voice/command`) supporting **English, Hindi, and Marathi** (`"What should I do next?"`, `"Help me start"`, `"Move this task to tomorrow"`, `"I have only two hours"`, `"Summarise my pending assignments"`).
+  - Clarifies ambiguous task references instead of guessing, confirms mutations before writing to SQLite, and plays spoken summaries & daily briefs (`POST /api/voice/speak`, `POST /api/voice/daily-brief`).
+- **Human-in-the-Loop Approvals & Real Outputs**: Edit plans inline and confirm before execution; persists tasks, study notes, presentation outlines, email drafts (explicitly labeled as drafts — never falsely claiming sent), focus sessions, activity history, and inspectable/deletable AI memory in SQLite.
+- **Focus Mode**: 2m/15m/25m/50m timer bound to your active task alongside **I'm stuck** (`90s` unblock) and **Deadline Rescue** on one screen.
 
 ## Quick Start (Local)
 
@@ -36,11 +39,12 @@ An AI-powered anti-procrastination task-execution agent powered by **Sarvam AI**
 
 ## Deploying on Render
 
-1. Push the `ProcrastiNATION` directory to its own GitHub repository.
+1. Push the `ProcrastiNATION` directory to its own GitHub repository (ensure `.env` is excluded).
 2. Create a new **Blueprint** or **Web Service** on Render using `render.yaml`:
+   - **Plan:** `starter` (with `1 GB` persistent disk mounted at `/var/data`)
    - **Runtime:** Node (`>=22.13.0`, pinned via `.node-version`)
    - **Build Command:** `npm run install:all && npm run build`
    - **Start Command:** `npm start`
    - **Health Check:** `/api/health`
-3. Set `SARVAM_API_KEY` (and `CLIENT_URL` if using a custom domain) in Render Environment Variables.
-4. *(Optional)* Attach a Render Persistent Disk and set `DATABASE_PATH` to the mounted disk path so SQLite data persists across redeploys.
+   - **Database:** `DATABASE_PATH=/var/data/procrastination.db`
+3. Set `SARVAM_API_KEY` in Render Environment Variables (`SESSION_SECRET` auto-generates).
