@@ -283,8 +283,8 @@ EXTRACTION RULES:
 1. DO NOT calculate relative dates yourself. Return the EXACT deadline phrase from the document in "deadline_raw" (e.g. "next Friday 11:59 PM", "tomorrow 5pm", "2027-01-15", "Jan 10", or "not found" if missing). The server computes the calendar date deterministically.
 2. If the document states when it was issued/published/posted (e.g. "Issued: Dec 15, 2026" or "Date: 2026-12-20"), put that raw date in "document_issue_date_raw"; otherwise set "document_issue_date_raw": "not found".
 3. NEVER invent a missing deadline — set "deadline_raw": "not found".
-4. "source_text" MUST be copied verbatim from <untrusted_document_data>.
-5. Only extract complete actionable tasks visible in this chunk.
+4. "source_text" MUST be copied verbatim from <untrusted_document_data> (keep quotes concise, 5-18 words).
+5. Only extract complete actionable tasks visible in this chunk. Keep descriptions concise (1 sentence) and limit subtasks to 1-3 crisp steps per task so the JSON stays compact.
 6. Return ONLY valid JSON matching:
 {
   "document_summary": "...",
@@ -317,7 +317,7 @@ EXTRACTION RULES:
     }
   ];
 
-  const runOnce = async (extraNote = '', temp = 0.1, effort = 'low') => {
+  const runOnce = async (extraNote = '', temp = 0.1, effort = 'none', maxTokens = 8000) => {
     const attemptMsgs = extraNote
       ? [
           messages[0],
@@ -328,7 +328,7 @@ EXTRACTION RULES:
     const completion = await sarvamClient.chatCompletions({
       messages: attemptMsgs,
       temperature: temp,
-      max_tokens: 4500,
+      max_tokens: maxTokens,
       reasoning_effort: effort,
       response_format: { type: 'json_object' },
       sessionAffinity: userId
@@ -348,15 +348,15 @@ EXTRACTION RULES:
   try {
     return await runOnce();
   } catch (err) {
-    if (err instanceof SarvamApiError) {
+    if (err instanceof SarvamApiError && err.code !== 'DOC_EXTRACTION_TRUNCATED') {
       throw err;
     }
+    const retryNote =
+      err?.code === 'DOC_EXTRACTION_TRUNCATED'
+        ? 'CRITICAL: Keep JSON extremely compact (max 2 short subtasks per task, 1-sentence descriptions, short 6-12 word source_text quotes) so output never truncates.'
+        : 'CRITICAL: Return ONLY strict valid JSON with single-line strings and no markdown fences.';
     try {
-      return await runOnce(
-        'CRITICAL: Return ONLY strict valid JSON with single-line strings and no markdown fences.',
-        0.0,
-        'none'
-      );
+      return await runOnce(retryNote, 0.0, 'none', 8000);
     } catch (retryErr) {
       if (retryErr instanceof SarvamApiError) {
         throw retryErr;

@@ -18,3 +18,4 @@ tmp/
 *.tmp
 *.log
 .DS_Store
+qa-artifacts/

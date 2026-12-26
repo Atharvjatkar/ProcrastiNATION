@@ -16,6 +16,7 @@ export async function callSarvamJsonWithRetry({
   tool_choice,
   sessionAffinity,
   model,
+  validate = null,
   retryInstruction = 'CRITICAL: Return ONLY valid, complete, single-line JSON strings with no markdown fences and no unescaped quotes.',
   truncatedCode = 'LLM_OUTPUT_TRUNCATED',
   invalidJsonMessage = 'Sarvam AI returned malformed JSON after retrying. No changes were saved — please try again.'
@@ -30,7 +31,10 @@ export async function callSarvamJsonWithRetry({
       );
     }
     const content = choice?.message?.content || '';
-    const parsed = extractJsonObject(content);
+    let parsed = extractJsonObject(content);
+    if (typeof validate === 'function') {
+      parsed = validate(parsed);
+    }
     return { parsed, choice, completion };
   };
 
@@ -81,7 +85,10 @@ export async function callSarvamJsonWithRetry({
 
     try {
       const content = retryChoice?.message?.content || '';
-      const parsed = extractJsonObject(content);
+      let parsed = extractJsonObject(content);
+      if (typeof validate === 'function') {
+        parsed = validate(parsed);
+      }
       return { parsed, choice: retryChoice, completion: retryCompletion };
     } catch {
       throw new SarvamApiError(invalidJsonMessage, {

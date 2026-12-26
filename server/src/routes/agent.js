@@ -604,6 +604,46 @@ export function createAgentRouter(db, { sarvamClient }) {
         .prepare('SELECT title, is_done FROM subtasks WHERE task_id = ? ORDER BY sort_order ASC')
         .all(task.id);
 
+      const normalizeStartForMe = (raw) => {
+        const obj =
+          raw?.data && typeof raw.data === 'object'
+            ? raw.data
+            : raw?.result && typeof raw.result === 'object'
+            ? raw.result
+            : raw;
+        const twoMin = cleanString(
+          obj?.two_minute_action ||
+            obj?.next_action ||
+            obj?.twoMinuteAction ||
+            obj?.first_step,
+          300
+        );
+        const draftMd = cleanString(
+          obj?.starter_draft_markdown ||
+            obj?.starter_draft ||
+            obj?.draft_markdown ||
+            obj?.starterDraftMarkdown ||
+            obj?.content_markdown ||
+            obj?.draft,
+          8000
+        );
+        const draftTitle =
+          cleanString(
+            obj?.starter_draft_title || obj?.title || obj?.draft_title,
+            200
+          ) || `Starter Draft: ${task.title}`;
+        if (!twoMin || !draftMd) {
+          throw new ValidationError(
+            'Sarvam response missing two_minute_action or starter_draft_markdown'
+          );
+        }
+        return {
+          two_minute_action: twoMin,
+          starter_draft_markdown: draftMd,
+          starter_draft_title: draftTitle
+        };
+      };
+
       const { parsed } = await callSarvamJsonWithRetry({
         sarvamClient,
         messages: [
@@ -635,19 +675,16 @@ Respond ONLY with valid JSON:
         max_tokens: 3000,
         reasoning_effort: 'low',
         sessionAffinity: req.user.id,
-        invalidJsonMessage: 'Sarvam returned invalid JSON while creating starter draft. No changes were saved.'
+        validate: normalizeStartForMe,
+        retryInstruction:
+          'CRITICAL: Return ONLY valid JSON with non-empty string keys "two_minute_action", "starter_draft_title", and "starter_draft_markdown".',
+        invalidJsonMessage:
+          'Sarvam returned invalid JSON while creating starter draft. No changes were saved.'
       });
 
-      const twoMinAction = cleanString(parsed?.two_minute_action, 300);
-      const draftMarkdown = cleanString(parsed?.starter_draft_markdown, 8000);
-      const draftTitle =
-        cleanString(parsed?.starter_draft_title, 200) || `Starter Draft: ${task.title}`;
-
-      if (!twoMinAction || !draftMarkdown) {
-        throw new ValidationError(
-          'Sarvam response missing two_minute_action or starter_draft_markdown'
-        );
-      }
+      const twoMinAction = parsed.two_minute_action;
+      const draftMarkdown = parsed.starter_draft_markdown;
+      const draftTitle = parsed.starter_draft_title;
 
       const now = new Date().toISOString();
       if (task.status === 'todo') {
@@ -734,6 +771,43 @@ Respond ONLY with valid JSON:
             .all(task.id)
         : [];
 
+      const normalizeStuck = (raw) => {
+        const obj =
+          raw?.data && typeof raw.data === 'object'
+            ? raw.data
+            : raw?.result && typeof raw.result === 'object'
+            ? raw.result
+            : raw;
+        const diagnosis =
+          cleanString(obj?.diagnosis || obj?.friction || obj?.reason, 300) ||
+          'Friction is usually just an oversized first step.';
+        const microStep = cleanString(
+          obj?.micro_step ||
+            obj?.microStep ||
+            obj?.next_step ||
+            obj?.first_step ||
+            obj?.action ||
+            obj?.step,
+          300
+        );
+        const starterHint = cleanString(
+          obj?.starter_hint ||
+            obj?.starterHint ||
+            obj?.hint ||
+            obj?.snippet ||
+            obj?.example,
+          1000
+        );
+        if (!microStep) {
+          throw new ValidationError('Sarvam response missing micro_step');
+        }
+        return {
+          diagnosis,
+          micro_step: microStep,
+          starter_hint: starterHint
+        };
+      };
+
       const { parsed } = await callSarvamJsonWithRetry({
         sarvamClient,
         messages: [
@@ -759,15 +833,16 @@ Respond ONLY with valid JSON:
         max_tokens: 2000,
         reasoning_effort: 'low',
         sessionAffinity: req.user.id,
-        invalidJsonMessage: 'Sarvam returned invalid JSON for unblock help. No changes were saved.'
+        validate: normalizeStuck,
+        retryInstruction:
+          'CRITICAL: Return ONLY valid JSON with non-empty string keys "diagnosis", "micro_step", and "starter_hint".',
+        invalidJsonMessage:
+          'Sarvam returned invalid JSON for unblock help. No changes were saved.'
       });
 
-      const diagnosis = cleanString(parsed?.diagnosis, 300) || 'Friction is usually just an oversized first step.';
-      const microStep = cleanString(parsed?.micro_step, 300);
-      const starterHint = cleanString(parsed?.starter_hint, 1000);
-      if (!microStep) {
-        throw new ValidationError('Sarvam response missing micro_step');
-      }
+      const diagnosis = parsed.diagnosis;
+      const microStep = parsed.micro_step;
+      const starterHint = parsed.starter_hint;
 
       const now = new Date().toISOString();
       db.prepare(

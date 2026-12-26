@@ -52,6 +52,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ minutes })
     }),
+  createSubtask: (taskId, body) =>
+    request(`/api/tasks/${taskId}/subtasks`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
   toggleSubtask: (taskId, subId, is_done) =>
     request(`/api/tasks/${taskId}/subtasks/${subId}`, {
       method: 'PATCH',

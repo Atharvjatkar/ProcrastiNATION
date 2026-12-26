@@ -163,6 +163,36 @@ export default function App() {
     showToast('Task saved to SQLite.');
   };
 
+  const handleUpdateTask = async (taskId, payload) => {
+    const res = await api.updateTask(taskId, payload);
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? res.task : t)));
+    if (focusTask?.id === taskId) {
+      setFocusTask(res.task);
+    }
+    const [actRes, calRes] = await Promise.all([
+      api.getActivity(),
+      api.getCalibration()
+    ]);
+    setActivities(actRes.activities || []);
+    setCalibration(calRes.calibration || null);
+    showToast('Task updated.');
+  };
+
+  const handleCreateSubtask = async (taskId, title, estimatedMinutes = 15) => {
+    const res = await api.createSubtask(taskId, {
+      title,
+      estimated_minutes: estimatedMinutes
+    });
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, subtasks: [...(t.subtasks || []), res.subtask] }
+          : t
+      )
+    );
+    showToast('Subtask added.');
+  };
+
   const handleDeleteTask = async (id) => {
     await api.deleteTask(id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
@@ -742,6 +772,8 @@ export default function App() {
                 <TasksView
                   tasks={tasks}
                   onCreateTask={handleCreateTask}
+                  onUpdateTask={handleUpdateTask}
+                  onCreateSubtask={handleCreateSubtask}
                   onToggleTask={handleToggleTask}
                   onToggleSubtask={handleToggleSubtask}
                   onDeleteTask={handleDeleteTask}
